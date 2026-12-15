@@ -5,17 +5,21 @@ import { CreateProjectDialog } from "~/components/custom/CreateProjectModal";
 import { useNavigate } from "react-router";
 import { useAuth } from "~/context";
 import { useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useToast } from "~/hooks/use-toast";
 import {
+	brdSrdLinksKey,
 	downloadDocument,
 	getBrdSrdLinks,
 	getErrorMessage,
+	type BrdSrdLinks,
 } from "~/services";
 import { InlineError } from "~/components/custom/InlineError";
 import { Button } from "~/components/ui/button";
 
 const Home = () => {
 	const { toast } = useToast();
+	const queryClient = useQueryClient();
 
 	const { user } = useAuth();
 
@@ -77,13 +81,20 @@ const Home = () => {
 	};
 
 	// BRD / SRD come from the requirements intake (project page → BRD tab).
-	// GET /documentation/BRD-SRD builds both files; 404 until they were generated.
+	// GET /documentation/BRD-SRD returns both links; 404 until they were generated.
 	const downloadBrdOrSrd = async (project: ProjectType, type: "brd" | "srd") => {
 		const name = type === "brd" ? "BRD" : "SRD";
 		if (preparingDoc) return;
 		setPreparingDoc(name);
 		try {
-			const links = await getBrdSrdLinks(project.projectID);
+			// Reuse links the app already has for this project (shared with the
+			// project page); otherwise ask the backend and keep the answer.
+			const key = brdSrdLinksKey(project.projectID);
+			let links = queryClient.getQueryData<BrdSrdLinks | null>(key);
+			if (!links) {
+				links = await getBrdSrdLinks(project.projectID);
+				queryClient.setQueryData(key, links);
+			}
 			await downloadDocument(type === "brd" ? links.brdDownloadLink : links.srdDownloadLink);
 			toast({
 				title: "Success",

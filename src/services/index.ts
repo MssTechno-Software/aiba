@@ -12,6 +12,7 @@ export { downloadDocument } from "./documents";
 export {
 	requirementsServices,
 	getBrdSrdLinks,
+	brdSrdLinksKey,
 	INTAKE_MESSAGE_LABEL,
 	type RequirementsIntakeResponse,
 	type BrdSrdLinks,

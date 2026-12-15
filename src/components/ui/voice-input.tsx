@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Mic, MicOff } from "lucide-react";
+import { Mic } from "lucide-react";
 import { Button } from "./button";
 import { cn } from "~/lib/utils";
 
@@ -268,7 +268,7 @@ export function VoiceInput({
 			title={isListening ? "Stop voice input" : "Start voice input"}
 			data-recording={isListening || undefined}
 		>
-			{isListening ? <Mic className="size-4" /> : <MicOff className="size-4" />}
+			<Mic className={cn("size-4", isListening && "motion-safe:animate-pulse")} />
 			{isListening && (
 				<span
 					aria-hidden

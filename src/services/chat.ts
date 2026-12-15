@@ -25,8 +25,9 @@ const useGetChatHistory = (projectId: GetChatHistoryRequestType) => {
 				) as Promise<GetChatHistoryResponseType>
 			).then((res) => requireFields(res, ["conversation"], "GET /conversation")),
 		enabled: !!projectId,
+		// Loaded once per project while the app is open. New intake messages are
+		// added to this cache by the intake mutation, so revisits need no request.
 		staleTime: Infinity,
-		refetchOnMount: "always",
 	});
 };
 

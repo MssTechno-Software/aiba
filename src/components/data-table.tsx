@@ -150,19 +150,21 @@ export const columns: ColumnDef<ProjectType & HandlersType>[] = [
 					className="px-0 w-full justify-start"
 					onClick={() => column.toggleSorting(column.getIsSorted() === "asc")}
 				>
-					Date
+					Start Date
 					<ArrowUpDown />
 				</Button>
 			);
 		},
 		cell: ({ row }) => {
 			const { _handlers, ...project } = row.original;
-			const startDate = (row.getValue("startDate") ||
-				new Date().toISOString()) as string;
-
-			const formatted = new Intl.DateTimeFormat("en-US", {
-				dateStyle: "medium",
-			}).format(new Date(startDate));
+			// The backend sends no creation date; StartDate is optional. A missing or
+			// unreadable date is shown as a dash, never replaced with today's date.
+			const startDate = row.getValue("startDate") as string | null | undefined;
+			const date = startDate ? new Date(startDate) : null;
+			const formatted =
+				date && !Number.isNaN(date.getTime())
+					? new Intl.DateTimeFormat("en-US", { dateStyle: "medium" }).format(date)
+					: "—";
 
 			return (
 				<p

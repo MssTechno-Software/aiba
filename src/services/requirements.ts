@@ -1,7 +1,8 @@
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import apiClient from "./axios";
-import { invalidResponseError, reportApiError, requireFields } from "./errors";
+import type { ConversationEntryType } from "./chat";
+import { getErrorStatus, invalidResponseError, reportApiError, requireFields } from "./errors";
 
 /*
  * BRD / SRD requirements intake (backend `documents` module).
@@ -71,8 +72,14 @@ function validateIntake(res: unknown): RequirementsIntakeResponse {
 	throw error;
 }
 
-const useRequirementsIntake = () =>
-	useMutation({
+/** Cache keys shared by the project page, the dashboard and the intake. */
+export const brdSrdLinksKey = (projectId: string | number) => ["brd-srd-links", String(projectId)];
+const chatHistoryKey = (projectId: string | number) => ["chat-history", String(projectId)];
+
+const useRequirementsIntake = () => {
+	const queryClient = useQueryClient();
+
+	return useMutation({
 		mutationFn: ({ projectId, message }: { projectId: string | number; message: string }) =>
 			(
 				apiClient.post(
@@ -82,7 +89,38 @@ const useRequirementsIntake = () =>
 					{ timeout: INTAKE_TIMEOUT_MS },
 				) as Promise<unknown>
 			).then((res) => validateIntake(res)),
+		onSuccess: (response, { projectId, message }) => {
+			const linksKey = brdSrdLinksKey(projectId);
+			if (response.status === "documents_generated") {
+				// The documents now exist: fetch their links once (errors show in the panel).
+				void queryClient
+					.fetchQuery({
+						queryKey: linksKey,
+						queryFn: () => fetchBrdSrdLinks(projectId),
+						staleTime: 0,
+					})
+					.catch(() => undefined);
+			} else {
+				// Still collecting requirements, so no documents exist yet. Record that,
+				// so the links are not requested just to receive a 404.
+				queryClient.setQueryData<BrdSrdLinks | null>(linksKey, (old) =>
+					old === undefined ? null : old,
+				);
+			}
+			// The backend saved this message in the conversation; mirror it in the
+			// cache instead of re-downloading the conversation on every visit.
+			queryClient.setQueryData<{ conversation: ConversationEntryType[] }>(
+				chatHistoryKey(projectId),
+				(old) => ({
+					conversation: [
+						...(old?.conversation ?? []),
+						{ q: INTAKE_MESSAGE_LABEL, a: message },
+					],
+				}),
+			);
+		},
 	});
+};
 
 /** Builds both Word documents on the server and returns their links. */
 export const getBrdSrdLinks = (projectId: string | number) =>
@@ -95,20 +133,28 @@ export const getBrdSrdLinks = (projectId: string | number) =>
 	);
 
 /**
- * Shared, cached BRD/SRD links for a project. Fetched once per project visit
- * (to discover documents generated earlier) and again only when the intake
- * reports new documents; tab switches and remounts reuse the cache.
- * A 404 means no BRD/SRD has been generated yet.
+ * Links, or null while no BRD/SRD has been generated (the backend answers 404).
+ * "Not generated yet" is a normal state, so it is cached like any other result.
+ */
+const fetchBrdSrdLinks = (projectId: string | number) =>
+	getBrdSrdLinks(projectId).catch((error) => {
+		if (getErrorStatus(error) === 404) return null;
+		throw error;
+	});
+
+/**
+ * Shared, cached BRD/SRD links for a project: requested at most once per
+ * project while the app is open, and again only when the intake reports new
+ * documents. Tab switches and revisits reuse the cache.
  */
 const useBrdSrdLinks = (projectId: string | undefined, enabled = true) =>
 	useQuery({
-		queryKey: ["brd-srd-links", projectId],
-		queryFn: () => getBrdSrdLinks(projectId as string),
+		queryKey: brdSrdLinksKey(projectId ?? ""),
+		queryFn: () => fetchBrdSrdLinks(projectId as string),
 		enabled: !!projectId && enabled,
 		retry: false,
 		staleTime: Infinity,
 		refetchOnWindowFocus: false,
-		refetchOnMount: false,
 	});
 
-export const requirementsServices = { useRequirementsIntake, useBrdSrdLinks };
+export const requirementsServices = { useRequirementsIntake, useBrdSrdLinks, fetchBrdSrdLinks };

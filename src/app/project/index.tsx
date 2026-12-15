@@ -1,6 +1,6 @@
 import { ArrowLeft, Edit, Loader2, Sparkles } from "lucide-react";
 import { useLocation, useNavigate, useParams } from "react-router";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { EditProjectDialog } from "~/components/custom/EditProjectModal";
@@ -55,7 +55,11 @@ const Project = () => {
 	// Saved requirement messages (the backend stores each intake message in the
 	// project conversation). Older projects may also hold retired interview answers,
 	// which are not part of the BRD & SRD conversation.
-	const { data: chatHistory } = chatServices.useGetChatHistory(hasProject ? id : undefined);
+	const {
+		data: chatHistory,
+		isPending: isChatPending,
+		isError: isChatError,
+	} = chatServices.useGetChatHistory(hasProject ? id : undefined);
 	const savedIntakeMessages = useMemo(
 		() =>
 			(chatHistory?.conversation ?? [])
@@ -64,8 +68,22 @@ const Project = () => {
 		[chatHistory],
 	);
 
-	// Shared BRD/SRD links for this project (cached; one request per visit).
-	const brdSrdLinks = requirementsServices.useBrdSrdLinks(id, hasProject);
+	// BRD/SRD are only ever generated from intake messages, and the backend saves
+	// every intake message in the conversation. Without one there can be no
+	// documents, so their links are not requested (the backend would answer 404).
+	// If the conversation could not be loaded, check the links anyway.
+	const linksCanExist = hasProject && (savedIntakeMessages.length > 0 || isChatError);
+	const linksQuery = requirementsServices.useBrdSrdLinks(id, linksCanExist);
+	const brdSrdLinks = {
+		data: linksQuery.data,
+		error: linksQuery.error,
+		isFetching: linksQuery.isFetching,
+		isPending: (hasProject && isChatPending) || (linksCanExist && linksQuery.isPending),
+		refetch: linksQuery.refetch,
+	};
+
+	// User stories are requested the first time their tab is opened, not on every page load.
+	const [storiesOpened, setStoriesOpened] = useState(false);
 
 	const {
 		mutateAsync: generateUserStories,
@@ -77,7 +95,7 @@ const Project = () => {
 		error: userStoriesError,
 		isLoading: isLoadingUserStories,
 		refetch: refetchUserStories,
-	} = projectsServices.useGetUserStories(id);
+	} = projectsServices.useGetUserStories(id, storiesOpened);
 
 	// The edit dialog shows "Updating..." while this runs and keeps itself open
 	// (with the user's edits and the error) if it fails. On success the cached
@@ -169,7 +187,11 @@ const Project = () => {
 							</TabsList>
 						</div>
 						<TabsContent value="documents">
-							<Tabs defaultValue="brd-srd" className="flex flex-col gap-6">
+							<Tabs
+								defaultValue="brd-srd"
+								onValueChange={(value) => value === "stories" && setStoriesOpened(true)}
+								className="flex flex-col gap-6"
+							>
 								<TabsList className="border w-full justify-start overflow-x-auto">
 									<TabsTrigger
 										className="data-[state=active]:bg-raise-surface data-[state=active]:text-primary data-[state=active]:font-semibold"
@@ -219,28 +241,26 @@ const Project = () => {
 											{isLoadingUserStories ? (
 												<p className="text-sm text-muted-foreground">Loading user stories…</p>
 											) : userStoriesError ? (
-												getErrorStatus(userStoriesError) === 404 ? (
-													<div className="rounded-xl border border-dashed bg-raise-surface/30 p-8 text-center">
-														<p className="font-display font-semibold">No user stories yet</p>
-														<p className="mt-1 text-sm text-muted-foreground">
-															Complete the requirements intake in the BRD & SRD tab, then select Generate user stories.
-														</p>
-													</div>
-												) : (
-													<InlineError
-														title="Couldn't load user stories"
-														error={userStoriesError}
-														action={
-															<Button
-																size="sm"
-																variant="outline"
-																onClick={() => refetchUserStories()}
-															>
-																Retry
-															</Button>
-														}
-													/>
-												)
+												<InlineError
+													title="Couldn't load user stories"
+													error={userStoriesError}
+													action={
+														<Button
+															size="sm"
+															variant="outline"
+															onClick={() => refetchUserStories()}
+														>
+															Retry
+														</Button>
+													}
+												/>
+											) : userStories === null ? (
+												<div className="rounded-xl border border-dashed bg-raise-surface/30 p-8 text-center">
+													<p className="font-display font-semibold">No user stories yet</p>
+													<p className="mt-1 text-sm text-muted-foreground">
+														Complete the requirements intake in the BRD & SRD tab, then select Generate user stories.
+													</p>
+												</div>
 											) : (
 												userStories?.epics?.map((epic) => (
 													<div

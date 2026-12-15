@@ -166,3 +166,20 @@
 		stroke-dashoffset: -12;
 	}
 }
+
+/* Thin, quiet scrollbar for in-panel scrolling (shown only when content overflows). */
+@layer utilities {
+	.raise-scroll {
+		scrollbar-width: thin;
+		scrollbar-color: hsl(var(--border)) transparent;
+		scrollbar-gutter: stable;
+	}
+	.raise-scroll::-webkit-scrollbar {
+		width: 8px;
+	}
+	.raise-scroll::-webkit-scrollbar-thumb {
+		border: 2px solid transparent;
+		border-radius: 9999px;
+		background: hsl(var(--border)) padding-box;
+	}
+}

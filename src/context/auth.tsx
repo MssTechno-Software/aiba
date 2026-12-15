@@ -5,6 +5,7 @@ import {
 	isValidStoredSession,
 	verifyCredentials,
 } from "~/lib/demo-auth";
+import { queryClient } from "~/services/query";
 
 interface User {
 	email: string;
@@ -68,6 +69,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
 	const signOut = () => {
 		clearStoredSession();
+		// Drop all cached backend data, so the next sign-in loads it fresh.
+		queryClient.clear();
 
 		setToken(null);
 		setUser(null);

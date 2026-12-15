@@ -10,7 +10,6 @@ import {
 } from "lucide-react";
 
 import { Button } from "~/components/ui/button";
-import { ScrollArea } from "~/components/ui/scroll-area";
 import { VoiceInput } from "~/components/ui/voice-input";
 import { InlineError } from "~/components/custom/InlineError";
 import { useToast } from "~/hooks/use-toast";
@@ -18,7 +17,6 @@ import { cn } from "~/lib/utils";
 import {
 	downloadDocument,
 	getErrorMessage,
-	getErrorStatus,
 	requirementsServices,
 	type BrdSrdLinks,
 	type RequirementsIntakeResponse,
@@ -45,27 +43,56 @@ type ThreadItem =
 
 function Bubble({ isMe, children }: { isMe: boolean; children: React.ReactNode }) {
 	return (
-		<div className={cn("flex w-full gap-6", isMe && "flex-row-reverse justify-start")}>
+		<div className={cn("flex w-full items-start gap-2.5 sm:gap-3", isMe && "flex-row-reverse")}>
 			<div
+				aria-hidden
 				className={cn(
-					"flex size-9 shrink-0 items-center justify-center rounded-full ring-1",
+					"mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full ring-1 sm:size-8",
 					isMe
 						? "bg-raise-surface text-primary ring-raise-border"
 						: "bg-primary text-raise-champagne ring-raise-champagne/40",
 				)}
 			>
-				{isMe ? <UserIcon className="size-5" /> : <BotIcon className="size-5" />}
+				{isMe ? <UserIcon className="size-4" /> : <BotIcon className="size-4" />}
 			</div>
 			<div
 				className={cn(
-					"max-w-[80%] rounded-2xl px-4 py-3 text-sm leading-relaxed",
+					"min-w-0 max-w-[88%] rounded-2xl px-3.5 py-2.5 text-sm leading-6 [overflow-wrap:anywhere] sm:max-w-[78%] sm:px-4",
 					isMe
-						? "whitespace-pre-line rounded-tr-sm bg-primary text-primary-foreground"
-						: "rounded-tl-sm border border-border bg-card text-foreground shadow-soft",
+						? "whitespace-pre-line rounded-tr-md bg-primary text-primary-foreground shadow-sm"
+						: "rounded-tl-md border border-raise-border/80 bg-card text-foreground shadow-soft",
 				)}
 			>
 				{children}
 			</div>
+		</div>
+	);
+}
+
+const SectionLabel = ({ children }: { children: React.ReactNode }) => (
+	<p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{children}</p>
+);
+
+// Long summaries start clamped to three lines so a reply stays compact.
+function Summary({ text }: { text: string }) {
+	const [expanded, setExpanded] = useState(false);
+	const isLong = text.length > 220;
+	return (
+		<div className="rounded-lg bg-raise-surface/60 px-3 py-2">
+			<SectionLabel>What I understood</SectionLabel>
+			<p className={cn("mt-0.5 text-[13px] leading-5 text-muted-foreground", isLong && !expanded && "line-clamp-3")}>
+				{text}
+			</p>
+			{isLong && (
+				<button
+					type="button"
+					onClick={() => setExpanded((value) => !value)}
+					aria-expanded={expanded}
+					className="mt-1 text-xs font-medium text-primary underline-offset-2 transition-colors hover:text-raise-gold hover:underline"
+				>
+					{expanded ? "Show less" : "Show more"}
+				</button>
+			)}
 		</div>
 	);
 }
@@ -76,12 +103,10 @@ function Reply({ response }: { response: RequirementsIntakeResponse }) {
 			<Bubble isMe={false}>
 				<div className="flex flex-col gap-2">
 					<p className="flex items-center gap-2 font-semibold text-primary">
-						<CheckCircle2 className="size-4 text-raise-gold" />
+						<CheckCircle2 className="size-4 shrink-0 text-raise-gold" />
 						Requirements complete. BRD and SRD generated.
 					</p>
-					{response.summaryOfUnderstanding && (
-						<p className="text-muted-foreground">{response.summaryOfUnderstanding}</p>
-					)}
+					{response.summaryOfUnderstanding && <Summary text={response.summaryOfUnderstanding} />}
 				</div>
 			</Bubble>
 		);
@@ -89,36 +114,30 @@ function Reply({ response }: { response: RequirementsIntakeResponse }) {
 
 	return (
 		<Bubble isMe={false}>
-			<div className="flex flex-col gap-3">
+			<div className="flex flex-col gap-2.5">
 				{response.message && <p>{response.message}</p>}
-				{response.summaryOfUnderstanding && (
-					<div>
-						<p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-							What I understood
-						</p>
-						<p className="mt-1 text-muted-foreground">{response.summaryOfUnderstanding}</p>
-					</div>
-				)}
+				{response.summaryOfUnderstanding && <Summary text={response.summaryOfUnderstanding} />}
 				{response.clarifyingQuestions.length > 0 && (
 					<div>
-						<p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-							Please answer
-						</p>
-						<ol className="mt-1.5 list-decimal space-y-1.5 pl-5 marker:font-semibold marker:text-raise-gold">
+						<SectionLabel>Please answer</SectionLabel>
+						<ol className="mt-1 list-decimal space-y-1 pl-5 marker:font-semibold marker:text-raise-gold">
 							{response.clarifyingQuestions.map((question) => (
-								<li key={question}>{question}</li>
+								<li key={question} className="pl-0.5">
+									{question}
+								</li>
 							))}
 						</ol>
 					</div>
 				)}
-				{response.nextAction && <p className="text-xs text-muted-foreground">{response.nextAction}</p>}
+				{response.nextAction && <p className="text-xs leading-5 text-muted-foreground">{response.nextAction}</p>}
 			</div>
 		</Bubble>
 	);
 }
 
 type LinksState = {
-	data?: BrdSrdLinks;
+	/** null: no BRD/SRD generated yet. */
+	data?: BrdSrdLinks | null;
 	isPending: boolean;
 	isFetching: boolean;
 	error: unknown;
@@ -148,7 +167,13 @@ export function BrdSrdPanel({ projectId, savedMessages, links }: BrdSrdPanelProp
 	const voicePrefixRef = useRef("");
 	// Synchronous guard against double submits (Enter + click, repeated clicks).
 	const sendingRef = useRef(false);
-	const bottomRef = useRef<HTMLDivElement>(null);
+	const scrollRef = useRef<HTMLDivElement>(null);
+	// True while the user is at (or near) the newest message.
+	const atBottomRef = useRef(true);
+	const renderedCountRef = useRef(0);
+	// Set while the app scrolls the conversation, so that animation is not
+	// mistaken for the user scrolling away from the newest message.
+	const autoScrollingRef = useRef(false);
 
 	const { mutateAsync: sendIntake, isPending, error, reset } =
 		requirementsServices.useRequirementsIntake();
@@ -161,11 +186,39 @@ export function BrdSrdPanel({ projectId, savedMessages, links }: BrdSrdPanelProp
 		);
 	}, [savedMessages]);
 
+	// Follow new messages inside the conversation only (never the page): always
+	// after the user's own message, otherwise only if they are already at the
+	// bottom, so reading earlier messages is not interrupted.
 	useEffect(() => {
-		bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-	}, [thread.length, isPending]);
+		const el = scrollRef.current;
+		if (!el) return;
+		const last = thread[thread.length - 1];
+		const added = thread.length > renderedCountRef.current;
+		const sentNow = added && last?.kind === "user" && !last.saved;
+		const firstRender = renderedCountRef.current === 0;
+		renderedCountRef.current = thread.length;
+		if (firstRender || sentNow || atBottomRef.current) {
+			autoScrollingRef.current = !firstRender;
+			el.scrollTo({ top: el.scrollHeight, behavior: firstRender ? "auto" : "smooth" });
+			atBottomRef.current = true;
+		}
+	}, [thread, isPending]);
 
-	const linksMissing = getErrorStatus(links.error) === 404;
+	const handleConversationScroll = () => {
+		const el = scrollRef.current;
+		if (!el) return;
+		const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+		if (autoScrollingRef.current) {
+			if (atBottom) autoScrollingRef.current = false;
+			return;
+		}
+		atBottomRef.current = atBottom;
+	};
+	// Any direct interaction hands scrolling back to the user.
+	const releaseAutoScroll = () => {
+		autoScrollingRef.current = false;
+	};
+
 	const hasLinks = !!links.data?.brdDownloadLink && !!links.data?.srdDownloadLink;
 	const isComplete =
 		hasLinks || thread.some((item) => item.kind === "reply" && item.response.status === "documents_generated");
@@ -187,9 +240,8 @@ export function BrdSrdPanel({ projectId, savedMessages, links }: BrdSrdPanelProp
 			setText(rest);
 			voicePrefixRef.current = rest ? `${rest} ` : "";
 			setVoiceResetKey((key) => key + 1);
+			// When the documents were generated, the intake mutation fetches their links once.
 			setThread((current) => [...current, { kind: "reply", response }]);
-			// Requirements are sufficient: build the Word documents once and keep the links.
-			if (response.status === "documents_generated") links.refetch();
 		} catch {
 			// Keep what the user typed; the message bubble is removed so they can resend.
 			setThread((current) => current.slice(0, -1));
@@ -243,14 +295,17 @@ export function BrdSrdPanel({ projectId, savedMessages, links }: BrdSrdPanelProp
 
 	return (
 		<div className="flex w-full flex-col gap-8">
-			{/* A. Requirements intake */}
-			<section aria-labelledby="intake-heading" className="flex flex-col gap-4">
-				<div className="flex flex-wrap items-start justify-between gap-3">
+			{/* A. Requirements intake: header, scrolling conversation, composer */}
+			<section
+				aria-labelledby="intake-heading"
+				className="flex min-w-0 flex-col overflow-hidden rounded-xl border bg-card shadow-soft"
+			>
+				<div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2 border-b bg-raise-surface/40 px-4 py-3 sm:px-5">
 					<div className="flex min-w-0 flex-col gap-0.5">
 						<h3 id="intake-heading" className="font-display font-semibold text-primary">
 							Requirements intake
 						</h3>
-						<p className="text-sm text-muted-foreground">
+						<p className="text-xs leading-5 text-muted-foreground sm:text-sm">
 							One conversation for both documents. RAISE asks clarifying questions until it has
 							enough to write the BRD and SRD.
 						</p>
@@ -263,8 +318,19 @@ export function BrdSrdPanel({ projectId, savedMessages, links }: BrdSrdPanelProp
 					)}
 				</div>
 
-				<ScrollArea className="h-[24rem] w-full rounded-xl border bg-raise-surface/20">
-					<div className="flex w-full flex-col gap-4 p-4 pe-5">
+				<div
+					ref={scrollRef}
+					onScroll={handleConversationScroll}
+					onWheel={releaseAutoScroll}
+					onTouchStart={releaseAutoScroll}
+					onPointerDown={releaseAutoScroll}
+					onKeyDown={releaseAutoScroll}
+					role="log"
+					aria-label="Requirements conversation"
+					tabIndex={0}
+					className="raise-scroll h-[clamp(16rem,52vh,30rem)] overflow-y-auto overflow-x-hidden overscroll-contain bg-raise-surface/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/40"
+				>
+					<div className="flex flex-col gap-3 p-3 sm:gap-4 sm:p-5">
 						<Bubble isMe={false}>
 							<p>
 								Describe the project: the problem, users, main features, goals and constraints.
@@ -272,8 +338,8 @@ export function BrdSrdPanel({ projectId, savedMessages, links }: BrdSrdPanelProp
 							</p>
 						</Bubble>
 						{savedCount > 0 && (
-							<p className="text-center text-xs text-muted-foreground">
-								Requirement messages saved earlier for this project
+							<p className="flex items-center gap-3 text-[11px] font-medium uppercase tracking-wider text-muted-foreground before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border">
+								Saved earlier
 							</p>
 						)}
 						{thread.map((item, index) =>
@@ -286,61 +352,75 @@ export function BrdSrdPanel({ projectId, savedMessages, links }: BrdSrdPanelProp
 							),
 						)}
 						{isPending && (
-							<p role="status" className="flex items-center justify-center gap-2 text-sm text-muted-foreground">
-								<Loader2 className="size-4 animate-spin text-raise-gold" />
+							<p
+								role="status"
+								className="mx-auto flex items-center gap-2 rounded-full border border-raise-border/70 bg-card px-3 py-1.5 text-xs text-muted-foreground shadow-sm"
+							>
+								<Loader2 className="size-3.5 shrink-0 animate-spin text-raise-gold" />
 								Analysing your requirements. Generating documents can take up to a minute.
 							</p>
 						)}
-						<div ref={bottomRef} className="h-0 w-full" />
 					</div>
-				</ScrollArea>
+				</div>
 
-				{error && (
-					<InlineError
-						title="Your requirements weren't sent"
-						error={error}
-						action={
-							<Button size="sm" variant="outline" onClick={() => handleSend()} disabled={isPending || !text.trim()}>
-								Try again
-							</Button>
-						}
-					/>
-				)}
-
-				<form
-					onSubmit={handleSend}
-					className={cn(
-						"flex items-end gap-2 rounded-lg border border-input bg-card p-2 transition-colors focus-within:border-raise-gold",
-						isRecording && "border-raise-champagne bg-raise-surface/30",
+				<div className="flex flex-col gap-3 border-t bg-card p-3 sm:p-4">
+					{error && (
+						<InlineError
+							title="Your requirements weren't sent"
+							error={error}
+							action={
+								<Button size="sm" variant="outline" onClick={() => handleSend()} disabled={isPending || !text.trim()}>
+									Try again
+								</Button>
+							}
+						/>
 					)}
-				>
-					<VoiceInput
-						className="mb-1"
-						onTranscript={handleTranscript}
-						onStart={handleVoiceStart}
-						onStop={() => setIsRecording(false)}
-						onError={handleVoiceError}
-						resetKey={voiceResetKey}
-					/>
-					<textarea
-						aria-label="Your requirements"
-						value={text}
-						onChange={(e) => setText(e.target.value)}
-						onKeyDown={handleKeyDown}
-						rows={2}
-						disabled={isPending}
-						placeholder={
-							isRecording
-								? "Listening… speak your requirements"
-								: "Type or speak your requirements, or answer the questions above..."
-						}
-						className="max-h-40 min-h-[2.75rem] flex-1 resize-y bg-transparent px-2 py-1.5 text-sm placeholder:text-muted-foreground focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
-					/>
-					<Button type="submit" disabled={isPending || !text.trim()} aria-busy={isPending} className="shrink-0">
-						{isPending ? <Loader2 className="size-4 animate-spin" /> : <SendHorizonal className="size-4" />}
-						{isPending ? "Sending..." : "Send"}
-					</Button>
-				</form>
+
+					{/* Same interaction as the app's text inputs: champagne border on hover,
+					    gold border and soft gold ring while focused. */}
+					<form
+						onSubmit={handleSend}
+						className={cn(
+							"flex items-end gap-2 rounded-md border border-input bg-card p-2 transition-[border-color,box-shadow,background-color] duration-200",
+							"hover:border-raise-champagne focus-within:border-raise-gold focus-within:ring-2 focus-within:ring-ring/30 focus-within:hover:border-raise-gold",
+							isRecording && "border-raise-champagne bg-raise-surface/30",
+						)}
+					>
+						<textarea
+							aria-label="Your requirements"
+							value={text}
+							onChange={(e) => setText(e.target.value)}
+							onKeyDown={handleKeyDown}
+							rows={2}
+							disabled={isPending}
+							placeholder={
+								isRecording
+									? "Listening… speak your requirements"
+									: "Type or speak your requirements, or answer the questions above..."
+							}
+							className="max-h-40 min-h-[2.75rem] min-w-0 flex-1 resize-y appearance-none bg-transparent px-2 py-1.5 text-base placeholder:text-muted-foreground focus:outline-none disabled:cursor-not-allowed disabled:opacity-60 md:text-sm"
+						/>
+						<VoiceInput
+							className="mb-0.5 shrink-0"
+							onTranscript={handleTranscript}
+							onStart={handleVoiceStart}
+							onStop={() => setIsRecording(false)}
+							onError={handleVoiceError}
+							resetKey={voiceResetKey}
+						/>
+						<Button
+							type="submit"
+							size="sm"
+							disabled={isPending || !text.trim()}
+							aria-busy={isPending}
+							aria-label={isPending ? "Sending" : "Send"}
+							className="shrink-0 px-3 active:scale-[0.97]"
+						>
+							{isPending ? <Loader2 className="size-4 animate-spin" /> : <SendHorizonal className="size-4" />}
+							<span className="hidden sm:inline">{isPending ? "Sending..." : "Send"}</span>
+						</Button>
+					</form>
+				</div>
 			</section>
 
 			{/* B. Generated documents */}
@@ -361,7 +441,7 @@ export function BrdSrdPanel({ projectId, savedMessages, links }: BrdSrdPanelProp
 							? "Checking for generated documents…"
 							: "Preparing the BRD and SRD documents…"}
 					</p>
-				) : links.error && !linksMissing ? (
+				) : links.error ? (
 					<InlineError
 						title="Couldn't prepare the documents"
 						error={links.error}

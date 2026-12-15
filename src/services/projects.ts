@@ -1,13 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import apiClient from "./axios";
-import { requireFields } from "./errors";
+import { getErrorStatus, requireFields } from "./errors";
 
 export type ProjectType = {
 	projectID: string | number;
 	projectName: string;
 	createdBy: string;
-	createdAt: string;
 	clientName?: string;
 	projectManager?: string;
 	productOwner?: string;
@@ -115,8 +114,10 @@ const useGetProjects = () =>
 					);
 					return Array.isArray(body.projects) ? body.projects : [];
 				}),
+		// GET /projects is the source of truth. Reopening the dashboard reuses the
+		// list for a minute, then loads it again; create/delete reload it at once.
+		staleTime: 60_000,
 		refetchOnWindowFocus: false,
-		refetchOnMount: false,
 	});
 
 const useGetProjectById = (id?: string) =>
@@ -216,8 +217,9 @@ export type UserStoriesType = {
 	}[];
 };
 
-// Responds 404 until content has been generated for the project.
-const useGetUserStories = (projectId?: string | number) =>
+// null while no user stories have been generated (the backend answers 404).
+// Cached until "Generate user stories" invalidates it.
+const useGetUserStories = (projectId?: string | number, enabled = true) =>
 	useQuery({
 		queryKey: ["user-stories", projectId],
 		queryFn: () =>
@@ -225,16 +227,23 @@ const useGetUserStories = (projectId?: string | number) =>
 				apiClient.get(`/get-user-story/${projectId}`) as Promise<{
 					data: UserStoriesType;
 				}>
-			).then((res) => {
-				const data = requireFields(res, ["data"], "GET /get-user-story").data;
-				// Guard the shape the UI renders, so bad data shows an error instead of crashing the page.
-				if (!Array.isArray(data?.epics)) {
-					requireFields({} as { epics?: unknown }, ["epics"], "GET /get-user-story");
-				}
-				return data;
-			}),
-		enabled: !!projectId,
+			).then(
+				(res) => {
+					const data = requireFields(res, ["data"], "GET /get-user-story").data;
+					// Guard the shape the UI renders, so bad data shows an error instead of crashing the page.
+					if (!Array.isArray(data?.epics)) {
+						requireFields({} as { epics?: unknown }, ["epics"], "GET /get-user-story");
+					}
+					return data;
+				},
+				(error) => {
+					if (getErrorStatus(error) === 404) return null;
+					throw error;
+				},
+			),
+		enabled: !!projectId && enabled,
 		retry: false,
+		staleTime: Infinity,
 	});
 
 export const projectsServices = {
