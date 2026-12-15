@@ -1,14 +1,20 @@
 import { createContext, useContext, useState, useEffect } from "react";
 
+import {
+	DEMO_SESSION_TOKEN,
+	isValidStoredSession,
+	verifyCredentials,
+} from "~/lib/demo-auth";
+
 interface User {
 	email: string;
-	// Add other user properties as needed
 }
 
 interface AuthContextType {
 	user: User | null;
 	token: string | null;
-	signIn: (email: string, token: string, remember: boolean) => void;
+	/** Checks the credentials; creates a session and returns true only if they match. */
+	signIn: (email: string, password: string, remember: boolean) => boolean;
 	signOut: () => void;
 	isAuthenticated: boolean;
 	isLoading: boolean;
@@ -16,46 +22,53 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+function clearStoredSession() {
+	for (const storage of [localStorage, sessionStorage]) {
+		storage.removeItem("token");
+		storage.removeItem("user");
+	}
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
 	const [user, setUser] = useState<User | null>(null);
 	const [token, setToken] = useState<string | null>(null);
 	const [isLoading, setIsLoading] = useState(true);
 
-	// On mount, check for existing token in storage
+	// On mount, restore a session only if it is one a valid sign-in created.
+	// Anything else (edited or leftover storage) is discarded.
 	useEffect(() => {
 		const storedToken =
 			localStorage.getItem("token") || sessionStorage.getItem("token");
 		const storedUser =
 			localStorage.getItem("user") || sessionStorage.getItem("user");
 
-		if (storedToken && storedUser) {
+		if (isValidStoredSession(storedToken, storedUser)) {
 			setToken(storedToken);
-			setUser(JSON.parse(storedUser));
+			setUser(JSON.parse(storedUser as string));
+		} else if (storedToken || storedUser) {
+			clearStoredSession();
 		}
 		setIsLoading(false);
 	}, []);
 
-	const signIn = (email: string, newToken: string, remember: boolean) => {
-		const userData: User = { email };
+	const signIn = (email: string, password: string, remember: boolean) => {
+		if (!verifyCredentials(email, password)) return false;
+
+		const userData: User = { email: email.trim() };
+		const newToken = DEMO_SESSION_TOKEN;
 		const storage = remember ? localStorage : sessionStorage;
 
-		// Store in selected storage
 		storage.setItem("token", newToken);
 		storage.setItem("user", JSON.stringify(userData));
 
-		// Update state
 		setToken(newToken);
 		setUser(userData);
+		return true;
 	};
 
 	const signOut = () => {
-		// Clear both storages
-		localStorage.removeItem("token");
-		localStorage.removeItem("user");
-		sessionStorage.removeItem("token");
-		sessionStorage.removeItem("user");
+		clearStoredSession();
 
-		// Clear state
 		setToken(null);
 		setUser(null);
 	};

@@ -1,9 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import apiClient from "./axios";
+import { requireFields } from "./errors";
 
 export type ProjectType = {
-	projectID: string;
+	projectID: string | number;
 	projectName: string;
 	createdBy: string;
 	createdAt: string;
@@ -16,6 +17,32 @@ export type ProjectType = {
 	status?: string;
 };
 
+// Fields the backend accepts on POST/PUT /project. It rejects null values,
+// so empty fields are left out instead of being sent back as null.
+const EDITABLE_PROJECT_FIELDS = [
+	"projectName",
+	"createdBy",
+	"clientName",
+	"projectManager",
+	"productOwner",
+	"businessAnalysts",
+	"startDate",
+	"endDate",
+	"status",
+] as const;
+
+const toProjectPayload = (project: ProjectType) =>
+	EDITABLE_PROJECT_FIELDS.reduce(
+		(acc, key) => {
+			const value = project[key];
+			if (value !== null && value !== undefined && value !== "") {
+				acc[key] = value;
+			}
+			return acc;
+		},
+		{} as Record<string, string>,
+	);
+
 const useCreateProject = () => {
 	const queryClient = useQueryClient();
 
@@ -24,12 +51,15 @@ const useCreateProject = () => {
 			apiClient
 				.post<{ message: string; projectID: ProjectType["projectID"] }>(
 					"/project",
-					project,
+					toProjectPayload(project),
 				)
-				.then(
-					(res) =>
-						// @ts-expect-error
+				.then((res) =>
+					requireFields(
+						// @ts-expect-error -- the response interceptor returns the body, not AxiosResponse
 						res as { message: string; projectID: ProjectType["projectID"] },
+						["projectID"],
+						"POST /project",
+					),
 				),
 		onMutate: async (newProject) => {
 			// Cancel outgoing re-fetches to avoid overwriting optimistic update
@@ -47,8 +77,10 @@ const useCreateProject = () => {
 			return { previousProjects };
 		},
 		onError: (_err, _variables, context) => {
-			// If mutation fails, roll back to previous state
+			// If mutation fails, roll back to previous state, then reload the
+			// real list (the rollback is a no-op when the list was not loaded yet).
 			queryClient.setQueryData(["projects"], context?.previousProjects);
+			queryClient.invalidateQueries({ queryKey: ["projects"] });
 		},
 		onSuccess: (data, variables, context) => {
 			queryClient.cancelQueries({ queryKey: ["projects"] });
@@ -75,8 +107,14 @@ const useGetProjects = () =>
 		queryFn: () =>
 			apiClient
 				.get<{ projects: ProjectType[] }>("/projects")
-				// @ts-ignore
-				.then((res) => res.projects as ProjectType[]),
+				.then((res) => {
+					const body = requireFields(
+						res as unknown as { projects: ProjectType[] },
+						["projects"],
+						"GET /projects",
+					);
+					return Array.isArray(body.projects) ? body.projects : [];
+				}),
 		refetchOnWindowFocus: false,
 		refetchOnMount: false,
 	});
@@ -84,8 +122,10 @@ const useGetProjects = () =>
 const useGetProjectById = (id?: string) =>
 	useQuery({
 		queryKey: ["project", id],
-		queryFn: ({ queryKey }) => apiClient.get(`/projects/${queryKey[1]}`),
+		queryFn: ({ queryKey }) =>
+			apiClient.get(`/project/${queryKey[1]}`) as Promise<ProjectType>,
 		enabled: !!id,
+		retry: false,
 		refetchOnWindowFocus: false,
 		refetchOnMount: false,
 		refetchOnReconnect: false,
@@ -93,50 +133,31 @@ const useGetProjectById = (id?: string) =>
 		refetchIntervalInBackground: false,
 	});
 
+// Saves edits, then applies them to the cached list and project locally once
+// the backend confirms — no optimistic change, no refetch, no page reload.
 const useUpdateProject = () => {
 	const queryClient = useQueryClient();
 
 	return useMutation({
 		mutationFn: (project: ProjectType) =>
-			apiClient.put(`/project/${project.projectID}`, project),
-		onMutate: async (updatedProject) => {
-			await queryClient.cancelQueries({ queryKey: ["projects"] });
-			const previousProjects = queryClient.getQueryData<{
-				data: ProjectType[];
-			}>(["projects"]);
-			queryClient.setQueryData(
-				["projects"],
-				(old: ProjectType[] | undefined) =>
-					old?.map((project) =>
-						project.projectID === updatedProject.projectID
-							? updatedProject
-							: project,
-					) || [],
+			apiClient.put(
+				`/project/${project.projectID}`,
+				toProjectPayload(project),
+			) as Promise<{ message: string }>,
+		onSuccess: (_data, updated) => {
+			const isSame = (p: ProjectType) =>
+				String(p.projectID) === String(updated.projectID);
+
+			queryClient.setQueryData<ProjectType[]>(["projects"], (old) =>
+				old?.map((p) => (isSame(p) ? { ...p, ...updated } : p)),
 			);
-			return { previousProjects };
-		},
-		onError: (_err, _variables, context) => {
-			queryClient.setQueryData(["projects"], context?.previousProjects);
-		},
-		onSuccess: () => {
-			queryClient.invalidateQueries({ queryKey: ["projects"] });
+			queryClient.setQueryData<ProjectType>(
+				["project", String(updated.projectID)],
+				(old) => (old ? { ...old, ...updated } : old),
+			);
 		},
 	});
 };
-
-const useGetProjectSRSDocument = () =>
-	useMutation({
-		mutationFn: (id: string) =>
-			apiClient.get(`/project/${id}/content/documentation/SRS`),
-	});
-
-const useGetProjectDocuments = () =>
-	useMutation({
-		mutationFn: (id: string | number) =>
-			apiClient.get(`/project/${id}/download`) as Promise<{
-				downloadableUrl: string;
-			}>,
-	});
 
 const useDeleteProject = () => {
 	const queryClient = useQueryClient();
@@ -158,25 +179,63 @@ const useDeleteProject = () => {
 			);
 			return { previousProjects };
 		},
-		onSuccess: () => {
+		onError: (_err, _variables, context) => {
+			queryClient.setQueryData(["projects"], context?.previousProjects);
+		},
+		onSettled: () => {
 			queryClient.invalidateQueries({ queryKey: ["projects"] });
 		},
 	});
 };
 
-const useCreateProjectSession = () => {
+// Generates the user stories from the project's saved requirements (slow: ~1 min).
+// (The same backend call also stores an SRS, which the app no longer uses.)
+const useGenerateProjectContent = () => {
 	return useMutation({
-		mutationFn: (projectId: string) =>
-			apiClient.post(`/create_session/${projectId}`),
+		mutationFn: (projectId: string | number) =>
+			apiClient.post(`/generate-all-content/${projectId}`, undefined, {
+				// AI generation usually takes about a minute and can take several.
+				timeout: 10 * 60_000,
+			}) as Promise<{
+				message: string;
+				srs: Record<string, unknown>;
+			}>,
 	});
 };
 
-const useGenerateProjectContent = () => {
-	return useMutation({
-		mutationFn: (projectId: string) =>
-			apiClient.post(`/project/${projectId}/content`),
-	});
+export type UserStoriesType = {
+	epics: {
+		epic: string;
+		details: {
+			userStories: {
+				userStory: string;
+				story: string;
+				acceptanceCriteria: string[];
+			}[];
+		};
+	}[];
 };
+
+// Responds 404 until content has been generated for the project.
+const useGetUserStories = (projectId?: string | number) =>
+	useQuery({
+		queryKey: ["user-stories", projectId],
+		queryFn: () =>
+			(
+				apiClient.get(`/get-user-story/${projectId}`) as Promise<{
+					data: UserStoriesType;
+				}>
+			).then((res) => {
+				const data = requireFields(res, ["data"], "GET /get-user-story").data;
+				// Guard the shape the UI renders, so bad data shows an error instead of crashing the page.
+				if (!Array.isArray(data?.epics)) {
+					requireFields({} as { epics?: unknown }, ["epics"], "GET /get-user-story");
+				}
+				return data;
+			}),
+		enabled: !!projectId,
+		retry: false,
+	});
 
 export const projectsServices = {
 	useCreateProject,
@@ -184,8 +243,6 @@ export const projectsServices = {
 	useGetProjectById,
 	useUpdateProject,
 	useDeleteProject,
-	useGetProjectSRSDocument,
-	useGetProjectDocuments,
-	useCreateProjectSession,
 	useGenerateProjectContent,
+	useGetUserStories,
 };

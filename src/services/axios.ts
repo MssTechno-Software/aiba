@@ -1,4 +1,10 @@
-import axios from "axios";
+import axios, { type AxiosError } from "axios";
+import {
+	ApiError,
+	invalidResponseError,
+	reportApiError,
+	toApiError,
+} from "./errors";
 import { ENV } from "~/config";
 
 const toCamelCase = (str: string) => {
@@ -54,11 +60,20 @@ const transformKeysToPascal = (data: any): any => {
 	return data;
 };
 
+// Default timeout for ordinary calls. Slow AI endpoints override this per request.
+export const DEFAULT_TIMEOUT_MS = 60_000;
+
 const apiClient = axios.create({
 	baseURL: ENV.API_URL,
+	timeout: DEFAULT_TIMEOUT_MS,
 });
 
 apiClient.interceptors.request.use((config) => {
+	// Request start time, used only in developer diagnostics.
+	(config as { metadata?: { startedAt: number } }).metadata = {
+		startedAt: performance.now(),
+	};
+
 	const token = localStorage.getItem("token");
 
 	if (token) {
@@ -66,7 +81,7 @@ apiClient.interceptors.request.use((config) => {
 	}
 
 	// Transform request data if it exists
-	if (config.data) {
+	if (config.data && !(config.data instanceof FormData)) {
 		config.data = transformKeysToPascal(config.data);
 	}
 
@@ -78,10 +93,51 @@ apiClient.interceptors.request.use((config) => {
 	return config;
 });
 
-apiClient.interceptors.response.use((response) => {
-	const transformedData = transformKeys(response.data);
+apiClient.interceptors.response.use(
+	(response) => {
+		const { data } = response;
 
-	return transformedData;
-});
+		// File downloads: pass the binary through untouched, unless the server
+		// sent an HTML page (e.g. a login or error page) instead of the file.
+		if (response.config.responseType === "blob") {
+			if (data instanceof Blob && !data.type.includes("text/html") && data.size > 0) {
+				return data;
+			}
+			const error = invalidResponseError(
+				response.config,
+				response.status,
+				`${data?.type ?? typeof data} (${data?.size ?? 0} bytes)`,
+				"Expected a file but received HTML or an empty body",
+			);
+			reportApiError(error);
+			return Promise.reject(error);
+		}
+
+		// Every backend endpoint returns a JSON object. Anything else (an HTML
+		// page from a proxy, an empty body) is reported instead of crashing the UI.
+		if (!data || typeof data !== "object" || Array.isArray(data)) {
+			const error = invalidResponseError(
+				response.config,
+				response.status,
+				data,
+				data === "" || data === undefined || data === null
+					? "Empty response body"
+					: "Response body is not a JSON object",
+			);
+			reportApiError(error);
+			return Promise.reject(error);
+		}
+
+		return transformKeys(data);
+	},
+	(error: AxiosError | ApiError) => {
+		if (error instanceof ApiError) return Promise.reject(error);
+
+		const apiError = toApiError(error);
+		reportApiError(apiError);
+
+		return Promise.reject(apiError);
+	},
+);
 
 export default apiClient;

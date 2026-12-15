@@ -31,10 +31,10 @@ export function DeleteProjectDialog({
 			<DialogContent className="sm:max-w-[425px]">
 				<DialogHeader className="flex flex-col items-center gap-3">
 					<DialogTitle className="flex flex-col items-center gap-2">
-						<div className="bg-[#FEE2E2] bg-background rounded-full p-3">
-							<Trash2Icon color="hsla(0, 72%, 51%, 1)" className="w-6 h-6" />
+						<div className="rounded-full bg-destructive/10 p-3 ring-1 ring-destructive/15">
+							<Trash2Icon className="h-6 w-6 text-destructive" />
 						</div>
-						<span className="text-lg font-bold">Delete this project</span>
+						<span className="font-display text-lg font-semibold">Delete this project</span>
 					</DialogTitle>
 					<DialogDescription className="text-center max-w-sm">
 						Are you sure you would like to permanently delete the project “

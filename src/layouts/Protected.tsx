@@ -1,25 +1,15 @@
-import { Loader2 } from "lucide-react";
 import { Outlet, Navigate } from "react-router";
 import { useAuth } from "~/context";
+import ScreenLoader from "~/components/custom/ScreenLoader";
 
 const ProtectedLayout = () => {
 	const { isAuthenticated, isLoading } = useAuth();
 
 	if (!isAuthenticated && !isLoading) {
-		return <Navigate to="/sign-in" />;
+		return <Navigate to="/sign-in" replace />;
 	}
 
-	return (
-		<>
-			{isLoading ? (
-				<div className="flex justify-center items-center h-screen">
-					<Loader2 className="size-12 animate-spin text-primary" />
-				</div>
-			) : (
-				<Outlet />
-			)}
-		</>
-	);
+	return <>{isLoading ? <ScreenLoader /> : <Outlet />}</>;
 };
 
 export default ProtectedLayout;

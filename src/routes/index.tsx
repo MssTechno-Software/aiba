@@ -2,6 +2,7 @@ import { BrowserRouter, Route, Routes } from "react-router";
 import { Suspense, lazy } from "react";
 
 import { ScreenLoader } from "~/components";
+import { ErrorBoundary } from "~/components/custom/ErrorBoundary";
 
 // Dynamically import the Layout components
 const RootLayout = lazy(() => import("~/layouts/Root"));
@@ -17,22 +18,24 @@ const Project = lazy(() => import("~/app/project"));
 const Router = () => {
 	return (
 		<BrowserRouter>
-			<Suspense fallback={<ScreenLoader />}>
-				<Routes>
-					<Route element={<RootLayout />}>
-						<Route element={<ProtectedLayout />}>
-							<Route element={<DashboardLayout />}>
-								<Route path="/" element={<Home />} />
-								<Route path="/project/:id" element={<Project />} />
+			<ErrorBoundary>
+				<Suspense fallback={<ScreenLoader />}>
+					<Routes>
+						<Route element={<RootLayout />}>
+							<Route element={<ProtectedLayout />}>
+								<Route element={<DashboardLayout />}>
+									<Route path="/" element={<Home />} />
+									<Route path="/project/:id" element={<Project />} />
+								</Route>
+							</Route>
+
+							<Route element={<AuthLayout />}>
+								<Route path="/sign-in" element={<SignIn />} />
 							</Route>
 						</Route>
-
-						<Route element={<AuthLayout />}>
-							<Route path="/sign-in" element={<SignIn />} />
-						</Route>
-					</Route>
-				</Routes>
-			</Suspense>
+					</Routes>
+				</Suspense>
+			</ErrorBoundary>
 		</BrowserRouter>
 	);
 };

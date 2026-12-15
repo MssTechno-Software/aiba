@@ -56,11 +56,11 @@ import { Checkbox } from "./ui/checkbox";
 type HandlersType = {
 	_handlers: {
 		onCellClick?: (project: ProjectType) => void;
-		onUpdate?: (project: ProjectType) => void;
+		onUpdate?: (project: ProjectType) => Promise<unknown> | void;
 		onDelete?: (project: ProjectType) => void;
 		onDownload?: (
 			project: ProjectType,
-			type: "all" | "srs" | "wbs" | "estimate",
+			type: "all" | "brd" | "srd" | "estimate",
 		) => void;
 	};
 };
@@ -198,20 +198,20 @@ export const columns: ColumnDef<ProjectType & HandlersType>[] = [
 					<DropdownMenuItem
 						onClick={() => {
 							const { _handlers, ...project } = row.original;
-							row.original._handlers?.onDownload?.(project, "srs");
+							row.original._handlers?.onDownload?.(project, "brd");
 						}}
 						className="cursor-pointer"
 					>
-						SRS
+						BRD
 					</DropdownMenuItem>
 					<DropdownMenuItem
 						onClick={() => {
 							const { _handlers, ...project } = row.original;
-							row.original._handlers?.onDownload?.(project, "wbs");
+							row.original._handlers?.onDownload?.(project, "srd");
 						}}
-						disabled
+						className="cursor-pointer"
 					>
-						WBS
+						SRD
 					</DropdownMenuItem>
 					<DropdownMenuItem
 						onClick={() => {
@@ -244,9 +244,9 @@ export const columns: ColumnDef<ProjectType & HandlersType>[] = [
 					<DropdownMenuContent align="end" onClick={(e) => e.stopPropagation()}>
 						<EditProjectDialog
 							project={project}
-							onUpdate={(project) => {
-								row.original._handlers?.onUpdate?.(project);
-							}}
+							onUpdate={(project) =>
+								row.original._handlers?.onUpdate?.(project)
+							}
 						/>
 						<DeleteProjectDialog
 							project={project}
@@ -266,11 +266,11 @@ type DataTableProps = {
 	isLoading?: boolean;
 	isLoadingActions?: boolean;
 	loadingActionsText?: string | null;
-	onUpdate?: (project: ProjectType) => void;
+	onUpdate?: (project: ProjectType) => Promise<unknown> | void;
 	onDelete?: (project: ProjectType) => void;
 	onDownload?: (
 		project: ProjectType,
-		type: "all" | "srs" | "wbs" | "estimate",
+		type: "all" | "brd" | "srd" | "estimate",
 	) => void;
 	onCellClick?: (project: ProjectType) => void;
 };
@@ -424,7 +424,7 @@ export function DataTable({
 	);
 
 	return (
-		<div className="w-full rounded-md border">
+		<div className="w-full overflow-hidden rounded-xl border bg-card shadow-soft">
 			<div className="flex items-center justify-between py-4 px-4 w-full">
 				<div
 					className={cn([
@@ -433,9 +433,9 @@ export function DataTable({
 						"max-w-sm",
 					])}
 				>
-					<SearchIcon className="h-5 w-5" color="gray" />
+					<SearchIcon className="h-5 w-5 text-muted-foreground" />
 					<input
-						placeholder="Filter emails..."
+						placeholder="Search projects..."
 						value={
 							(table.getColumn("projectName")?.getFilterValue() as string) ?? ""
 						}
@@ -478,9 +478,9 @@ export function DataTable({
 							"max-w-sm opacity-0 cursor-pointer select-none pointer-events-none",
 						])}
 					>
-						<SearchIcon className="h-5 w-5" color="gray" />
+						<SearchIcon className="h-5 w-5 text-muted-foreground" />
 						<input
-							placeholder="Filter emails..."
+							placeholder="Search projects..."
 							value={
 								(table.getColumn("projectName")?.getFilterValue() as string) ??
 								""
@@ -517,7 +517,7 @@ export function DataTable({
 			</div>
 			<div className="">
 				<Table>
-					<TableHeader className="bg-gray-100">
+					<TableHeader className="bg-raise-surface/60">
 						{table.getHeaderGroups().map((headerGroup) => (
 							<TableRow key={headerGroup.id}>
 								{headerGroup.headers.map((header) => {
@@ -586,7 +586,7 @@ export function DataTable({
 									colSpan={columns.length}
 									className="h-24 text-center"
 								>
-									No results.
+									No projects to show.
 								</TableCell>
 							</TableRow>
 						)}

@@ -2,12 +2,90 @@
 <html lang="en">
 	<head>
 		<meta charset="UTF-8" />
-		<link rel="icon" type="image/svg+xml" href="/247labs.svg" />
 		<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-		<title>247 Labs | AIBA</title>
+		<title>RAISE | Requirements Analysis and Intelligent Specification Engine</title>
+		<meta
+			name="description"
+			content="RAISE — Requirements Analysis and Intelligent Specification Engine. AI-assisted requirements gathering and specification generation."
+		/>
+		<meta name="application-name" content="RAISE" />
+		<meta name="apple-mobile-web-app-title" content="RAISE" />
+		<meta name="theme-color" content="#064C49" />
+		<meta property="og:title" content="RAISE" />
+		<meta
+			property="og:description"
+			content="Requirements Analysis and Intelligent Specification Engine"
+		/>
+		<meta property="og:image" content="/logo.jpg" />
+		<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
+		<link rel="icon" type="image/png" sizes="64x64" href="/favicon-64.png" />
+		<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+		<link rel="preconnect" href="https://fonts.googleapis.com" />
+		<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+		<link
+			href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Montserrat:wght@500;600;700&display=swap"
+			rel="stylesheet"
+		/>
+		<style>
+			/* Splash screen — shown until React mounts and replaces #root content */
+			html,
+			body {
+				margin: 0;
+				background: #faf7f0;
+			}
+			.raise-splash {
+				min-height: 100vh;
+				display: flex;
+				flex-direction: column;
+				align-items: center;
+				justify-content: center;
+				gap: 24px;
+				font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+			}
+			.raise-splash img {
+				width: 160px;
+				height: 160px;
+				border-radius: 9999px;
+				box-shadow: 0 16px 40px -12px rgba(7, 59, 57, 0.25);
+				animation: raise-breathe 2.4s ease-in-out infinite;
+			}
+			.raise-splash-bar {
+				width: 120px;
+				height: 2px;
+				border-radius: 2px;
+				background: #e8dcc5;
+				overflow: hidden;
+				position: relative;
+			}
+			.raise-splash-bar::after {
+				content: "";
+				position: absolute;
+				inset: 0;
+				width: 40%;
+				background: linear-gradient(90deg, #d99a22, #e9bd63);
+				animation: raise-slide 1.2s ease-in-out infinite;
+			}
+			@keyframes raise-breathe {
+				0%, 100% { transform: scale(1); }
+				50% { transform: scale(1.025); }
+			}
+			@keyframes raise-slide {
+				0% { transform: translateX(-100%); }
+				100% { transform: translateX(250%); }
+			}
+			@media (prefers-reduced-motion: reduce) {
+				.raise-splash img,
+				.raise-splash-bar::after { animation: none; }
+			}
+		</style>
 	</head>
 	<body>
-		<div id="root"></div>
+		<div id="root">
+			<div class="raise-splash" role="status" aria-label="Loading RAISE">
+				<img src="/logo.jpg" alt="RAISE" width="160" height="160" />
+				<div class="raise-splash-bar"></div>
+			</div>
+		</div>
 		<script type="module" src="/src/main.tsx"></script>
 	</body>
 </html>

@@ -1,50 +1,59 @@
-# React + TypeScript + Vite
+# RAISE
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+**Requirements Analysis and Intelligent Specification Engine**
 
-Currently, two official plugins are available:
+RAISE is an AI-assisted workspace for business analysts. It guides stakeholders through a structured requirements conversation and generates project documentation (BRD, SRD, SRS and 3-point estimates) from the answers.
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react/README.md) uses [Babel](https://babeljs.io/) for Fast Refresh
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react-swc) uses [SWC](https://swc.rs/) for Fast Refresh
+## Tech stack
 
-## Expanding the ESLint configuration
+- React 18 + TypeScript + Vite
+- Tailwind CSS with shadcn/ui (Radix) components
+- TanStack Query and TanStack Table
+- React Router 7
 
-If you are developing a production application, we recommend updating the configuration to enable type aware lint rules:
+## Getting started
 
-- Configure the top-level `parserOptions` property like this:
-
-```js
-export default tseslint.config({
-  languageOptions: {
-    // other options...
-    parserOptions: {
-      project: ['./tsconfig.node.json', './tsconfig.app.json'],
-      tsconfigRootDir: import.meta.dirname,
-    },
-  },
-})
+```bash
+npm install
+npm run dev
 ```
 
-- Replace `tseslint.configs.recommended` to `tseslint.configs.recommendedTypeChecked` or `tseslint.configs.strictTypeChecked`
-- Optionally add `...tseslint.configs.stylisticTypeChecked`
-- Install [eslint-plugin-react](https://github.com/jsx-eslint/eslint-plugin-react) and update the config:
+Create a `.env` file in the project root before running (it is not committed):
 
-```js
-// eslint.config.js
-import react from 'eslint-plugin-react'
-
-export default tseslint.config({
-  // Set the react version
-  settings: { react: { version: '18.3' } },
-  plugins: {
-    // Add the react plugin
-    react,
-  },
-  rules: {
-    // other rules...
-    // Enable its recommended rules
-    ...react.configs.recommended.rules,
-    ...react.configs['jsx-runtime'].rules,
-  },
-})
+```bash
+VITE_API_URL="/api"
+API_PROXY_TARGET="https://aibauat-backend-1091416851239.asia-south1.run.app"
 ```
+
+`VITE_API_URL` keeps API calls same-origin; `API_PROXY_TARGET` is the backend the dev server forwards `/api` to (production uses the rewrite in `vercel.json`).
+
+| Script            | Purpose                                 |
+| ----------------- | --------------------------------------- |
+| `npm run dev`     | Start the Vite dev server               |
+| `npm run build`   | Type-check and create a production build |
+| `npm run lint`    | Run ESLint                              |
+| `npm run preview` | Preview the production build            |
+
+## Brand and design system
+
+The official logo lives at `public/logo.jpg`; favicons (`favicon-32.png`, `favicon-64.png`, `apple-touch-icon.png`) and the sidebar size (`logo-192.png`) are proportional downscales of it. In code, use the `BrandLogo` component (`src/components/custom/BrandLogo.tsx`) and the `BRAND_NAME` / `BRAND_FULL_NAME` constants rather than hard-coding them.
+
+Theme tokens are defined in `src/index.css` (shadcn CSS variables) and exposed as Tailwind colours under `raise-*` in `tailwind.config.js`.
+
+| Token                  | Hex       | Use                                     |
+| ---------------------- | --------- | --------------------------------------- |
+| `raise-teal`           | `#064C49` | Primary actions, headings accent        |
+| `raise-teal-dark`      | `#073B39` | Sidebar, brand panels                   |
+| `raise-teal-secondary` | `#0B625B` | Hover states, secondary emphasis        |
+| `raise-gold`           | `#D99A22` | Focus rings, highlights, active markers |
+| `raise-champagne`      | `#E9BD63` | Accents on dark surfaces                |
+| `raise-ivory`          | `#FAF7F0` | App background                          |
+| `raise-white`          | `#FFFFFF` | Cards, inputs, dialogs                  |
+| `raise-surface`        | `#F5EBD7` | Soft gold surfaces, table headers       |
+| `raise-text`           | `#183B39` | Primary text                            |
+| `raise-muted`          | `#687572` | Secondary text                          |
+| `raise-border`         | `#E8DCC5` | Borders and dividers                    |
+
+Typography: Montserrat for headings (`font-display`), Inter for body text (`font-sans`).
+
+Use gold sparingly, for highlights and focus, not for large fills.

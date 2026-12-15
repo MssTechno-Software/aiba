@@ -9,7 +9,28 @@ export default {
     			md: 'calc(var(--radius) - 2px)',
     			sm: 'calc(var(--radius) - 4px)'
     		},
+    		fontFamily: {
+    			sans: ['Inter', 'ui-sans-serif', 'system-ui', '-apple-system', 'Segoe UI', 'Roboto', 'sans-serif'],
+    			display: ['Montserrat', 'Inter', 'ui-sans-serif', 'system-ui', 'sans-serif']
+    		},
+    		boxShadow: {
+    			soft: '0 1px 2px hsl(178 79% 13% / 0.04), 0 4px 16px -4px hsl(178 79% 13% / 0.08)',
+    			elevated: '0 2px 4px hsl(178 79% 13% / 0.05), 0 16px 40px -12px hsl(178 79% 13% / 0.18)'
+    		},
     		colors: {
+    			raise: {
+    				teal: '#064C49',
+    				'teal-dark': '#073B39',
+    				'teal-secondary': '#0B625B',
+    				gold: '#D99A22',
+    				champagne: '#E9BD63',
+    				ivory: '#FAF7F0',
+    				white: '#FFFFFF',
+    				surface: '#F5EBD7',
+    				text: '#183B39',
+    				muted: '#687572',
+    				border: '#E8DCC5'
+    			},
     			background: 'hsl(var(--background))',
     			foreground: 'hsl(var(--foreground))',
     			card: {

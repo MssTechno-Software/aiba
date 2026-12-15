@@ -139,6 +139,11 @@ function dispatch(action: Action) {
 
 type Toast = Omit<ToasterToast, "id">;
 
+// Notifications close on their own; error notices stay longer so they can be read.
+// Every notice also has a dismiss (×) button.
+export const TOAST_DURATION_MS = 5_000;
+export const ERROR_TOAST_DURATION_MS = 10_000;
+
 function toast({ ...props }: Toast) {
 	const id = genId();
 
@@ -149,10 +154,22 @@ function toast({ ...props }: Toast) {
 		});
 	const dismiss = () => dispatch({ type: "DISMISS_TOAST", toastId: id });
 
+	const duration =
+		props.duration ??
+		(props.variant === "destructive" ? ERROR_TOAST_DURATION_MS : TOAST_DURATION_MS);
+
+	// Our own timer instead of Radix's: Radix pauses all timers while the pointer
+	// is over the notification area and can stay paused after a notice is closed
+	// with ×, leaving later notices open indefinitely.
+	if (Number.isFinite(duration)) {
+		setTimeout(dismiss, duration);
+	}
+
 	dispatch({
 		type: "ADD_TOAST",
 		toast: {
 			...props,
+			duration: Infinity,
 			id,
 			open: true,
 			onOpenChange: (open) => {

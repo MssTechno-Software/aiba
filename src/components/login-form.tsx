@@ -1,13 +1,16 @@
-import { useState, FormEvent } from "react";
+import { useRef, useState, FormEvent } from "react";
 import { cn } from "~/lib/utils";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardHeader } from "~/components/ui/card";
 import { Input } from "~/components/ui/input";
 import { Label } from "~/components/ui/label";
-import { AspectRatio } from "./ui/aspect-ratio";
+import { BrandLogo, BRAND_NAME, BRAND_FULL_NAME } from "./custom/BrandLogo";
 import { Checkbox } from "./ui/checkbox";
 import { useAuth } from "~/context";
-import { EyeIcon, EyeOffIcon } from "lucide-react";
+import { EyeIcon, EyeOffIcon, Loader2 } from "lucide-react";
+import { InlineError } from "./custom/InlineError";
+
+const SIGN_IN_MIN_LOADING_MS = 500;
 
 export function LoginForm({
 	className,
@@ -17,34 +20,56 @@ export function LoginForm({
 	const [password, setPassword] = useState("");
 	const [remember, setRemember] = useState(false);
 	const [isPasswordVisible, setIsPasswordVisible] = useState(false);
+	const [error, setError] = useState("");
+	// Bumped on every failed attempt so a repeated error is shown again.
+	const [errorAttempt, setErrorAttempt] = useState(0);
+
+	const [isSigningIn, setIsSigningIn] = useState(false);
+	// Synchronous guard: blocks a second submit before React re-renders.
+	const submittingRef = useRef(false);
 
 	const { signIn } = useAuth();
 
 	const handleSubmit = async (e: FormEvent) => {
 		e.preventDefault();
+		if (submittingRef.current) return;
+
+		submittingRef.current = true;
+		setIsSigningIn(true);
+		setError("");
 
 		try {
-			if (email === "admin@247labs.com" && password === "admin") {
-				const token = "1234567890";
-				signIn(email, token, remember);
+			// The check itself is instant; a short pause keeps the loading state
+			// readable instead of a flicker.
+			await new Promise((resolve) => setTimeout(resolve, SIGN_IN_MIN_LOADING_MS));
+
+			// Frontend-only check (see ~/lib/demo-auth). On success the auth layout
+			// redirects to the dashboard; on failure no session is created.
+			if (!signIn(email, password, remember)) {
+				setError("Invalid email or password. Please try again.");
+				setErrorAttempt((n) => n + 1);
 			}
-			// You might want to redirect here using react-router
 		} catch (error) {
-			console.error("Login error:", error);
-			// Handle error (show error message to user)
+			console.error("[RAISE] Sign-in error:", error);
+			setError("We couldn't sign you in right now. Please try again.");
+			setErrorAttempt((n) => n + 1);
+		} finally {
+			// Always restore the button, whatever happened.
+			submittingRef.current = false;
+			setIsSigningIn(false);
 		}
 	};
 
 	return (
 		<div className={cn("flex flex-col gap-6", className)} {...props}>
-			<Card>
-				<CardHeader>
-					<AspectRatio
-						className="flex justify-center items-center"
-						ratio={3 / 1}
-					>
-						<img src="/AIBA.svg" alt="AIBA" />
-					</AspectRatio>
+			<Card className="relative overflow-hidden border-border/80 shadow-elevated">
+				<div className="raise-gold-rule absolute inset-x-0 top-0 h-0.5" />
+				<CardHeader className="items-center gap-4 pb-6 pt-8 text-center">
+					<BrandLogo size={112} className="shadow-soft" />
+					<div className="flex flex-col gap-1.5">
+						<h2 className="text-2xl font-semibold">Welcome to {BRAND_NAME}</h2>
+						<p className="text-sm text-muted-foreground">{BRAND_FULL_NAME}</p>
+					</div>
 				</CardHeader>
 				<CardContent>
 					<form onSubmit={handleSubmit}>
@@ -55,9 +80,12 @@ export function LoginForm({
 									id="email"
 									type="email"
 									value={email}
-									onChange={(e) => setEmail(e.target.value)}
+									onChange={(e) => {
+										setEmail(e.target.value);
+										setError("");
+									}}
 									placeholder="m@example.com"
-									pattern="^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$"
+									pattern="^[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}$"
 									required
 								/>
 							</div>
@@ -66,7 +94,7 @@ export function LoginForm({
 									<Label htmlFor="password">Password</Label>
 									<a
 										href="#"
-										className="ml-auto inline-block text-sm underline-offset-4 hover:underline"
+										className="ml-auto inline-block text-sm font-medium text-raise-teal-secondary underline-offset-4 transition-colors hover:text-raise-gold hover:underline"
 									>
 										Forgot your password?
 									</a>
@@ -76,9 +104,11 @@ export function LoginForm({
 										id="password"
 										type={isPasswordVisible ? "text" : "password"}
 										value={password}
-										onChange={(e) => setPassword(e.target.value)}
+										onChange={(e) => {
+											setPassword(e.target.value);
+											setError("");
+										}}
 										className="pe-10"
-										// pattern="^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&])[A-Za-z\d@$!%*?&]{8,}$"
 										required
 									/>
 									<div className="absolute end-0 top-1/2 -translate-y-1/2">
@@ -87,7 +117,7 @@ export function LoginForm({
 												variant="ghost"
 												size="icon"
 												onClick={() => setIsPasswordVisible(!isPasswordVisible)}
-												className="hover:bg-transparent"
+												className="text-muted-foreground hover:bg-transparent hover:text-primary"
 											>
 												<EyeIcon />
 											</Button>
@@ -96,7 +126,7 @@ export function LoginForm({
 												variant="ghost"
 												size="icon"
 												onClick={() => setIsPasswordVisible(!isPasswordVisible)}
-												className="hover:bg-transparent"
+												className="text-muted-foreground hover:bg-transparent hover:text-primary"
 											>
 												<EyeOffIcon />
 											</Button>
@@ -117,19 +147,28 @@ export function LoginForm({
 									Remember me
 								</label>
 							</div>
-							<Button type="submit" className="w-full">
-								Login
+							{error && (
+								<InlineError key={errorAttempt} message={error} />
+							)}
+							<Button
+								type="submit"
+								disabled={isSigningIn}
+								aria-busy={isSigningIn}
+								className="h-11 w-full text-[15px] transition-all duration-200 disabled:opacity-90"
+							>
+								{isSigningIn ? (
+									<span className="flex items-center gap-2 duration-200 animate-in fade-in">
+										<Loader2 aria-hidden className="size-4 animate-spin text-raise-champagne" />
+										Signing in...
+									</span>
+								) : (
+									"Login"
+								)}
 							</Button>
-							{/* <Button variant="outline" className="w-full">
-								Login with Google
-							</Button> */}
+							<span role="status" aria-live="polite" className="sr-only">
+								{isSigningIn ? "Signing in" : ""}
+							</span>
 						</div>
-						{/* <div className="mt-4 text-center text-sm">
-							Don&apos;t have an account?{" "}
-							<a href="#" className="underline underline-offset-4">
-								Sign up
-							</a>
-						</div> */}
 					</form>
 				</CardContent>
 			</Card>

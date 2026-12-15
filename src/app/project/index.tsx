@@ -1,734 +1,293 @@
-import {
-	ArrowLeft,
-	BotIcon,
-	CopyIcon,
-	Dot,
-	Download,
-	Edit,
-	RefreshCcw,
-	SendHorizonal,
-	UserIcon,
-	X,
-} from "lucide-react";
+import { ArrowLeft, Edit, Loader2, Sparkles } from "lucide-react";
 import { useLocation, useNavigate, useParams } from "react-router";
+import { useMemo } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+
 import { EditProjectDialog } from "~/components/custom/EditProjectModal";
+import { InlineError } from "~/components/custom/InlineError";
+import { BrdSrdPanel } from "~/components/custom/BrdSrdPanel";
 import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { ScrollArea, ScrollBar } from "~/components/ui/scroll-area";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
-import { VoiceInput } from "~/components/ui/voice-input";
-import { cn } from "~/lib/utils";
-import { projectsServices, ProjectType } from "~/services/projects";
-import { useEffect, useRef, useState, forwardRef } from "react";
-import {
-	HoverCard,
-	HoverCardContent,
-	HoverCardTrigger,
-} from "~/components/ui/hover-card";
-// import FileInput from "~/components/ui/file-input";
 import { Button } from "~/components/ui/button";
 import { useToast } from "~/hooks/use-toast";
-import { chatServices, type AnswerType } from "~/services";
+import { projectsServices, ProjectType } from "~/services/projects";
+import {
+	chatServices,
+	getErrorStatus,
+	INTAKE_MESSAGE_LABEL,
+	requirementsServices,
+} from "~/services";
 
 const Item = ({ label, value }: { label: string; value: string }) => {
 	return (
 		<div>
-			<p className="text-sm font-medium">{label}</p>
-			<p className="text-sm font-medium">{value}</p>
+			<p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
+				{label}
+			</p>
+			<p className="mt-1 text-sm font-medium text-foreground">{value}</p>
 		</div>
 	);
 };
 
-const ErrorMessage = ({
-	error,
-}: {
-	error: string | Error | { message: string } | { error: string } | null;
-}) => {
-	return !error ? null : (
-		<p className="text-sm text-red-500 flex items-center gap-0.5">
-			{typeof error === "string"
-				? error
-				: error instanceof Error
-				? error.message
-				: "error" in error
-				? error.error
-				: error.message || "Something went wrong"}
-		</p>
-	);
-};
-
-type MessageProps = {
-	content: string;
-	isMe: boolean;
-	downloadUrls?: {
-		[key: string]: string;
-	}[];
-};
-
-const Message = forwardRef<HTMLDivElement, MessageProps>(
-	({ content, isMe, downloadUrls }, ref) => {
-		return (
-			<div ref={ref} className={cn("flex gap-3 flex-col")}>
-				<div
-					className={cn([
-						"flex gap-6 w-full",
-						isMe && "flex-row-reverse justify-start",
-					])}
-				>
-					<div className="flex justify-center w-fit">
-						{isMe ? (
-							<UserIcon className="size-6" />
-						) : (
-							<BotIcon className="size-6" />
-						)}
-					</div>
-					<div className="flex items-center gap-2 text-wrap">
-						<p>{content}</p>
-					</div>
-				</div>
-				{downloadUrls && downloadUrls.length > 0 && (
-					<div className="flex items-center gap-4 px-11 flex-wrap">
-						{downloadUrls.map(({ key, url }) => (
-							<Button
-								key={key}
-								onClick={() => window.open(url, "_blank", "noreferrer")}
-								size="sm"
-							>
-								<Download className="size-4" />
-								{key
-									.replace(/(_|-)/, " ")
-									.replace(/\b\w/g, (char) => char.toUpperCase())}
-							</Button>
-						))}
-					</div>
-				)}
-			</div>
-		);
-	},
-);
-
-Message.displayName = "Message";
-
 const Project = () => {
-	const [image, setImage] = useState<{
-		dataUrl: string | ArrayBuffer | null;
-		files: FileList;
-	} | null>(null);
-	const [text, setText] = useState("");
-	const [project, setProject] = useState<ProjectType | null>(null);
-	const [updatedProject, setUpdatedProject] = useState<ProjectType | null>(
-		null,
-	);
-	const [chat, setChat] = useState<MessageProps[] | null>(null);
-
 	const { toast } = useToast();
+	const queryClient = useQueryClient();
 
 	const navigate = useNavigate();
 	const { id } = useParams<{ id: string }>();
 
 	const { state } = useLocation();
+	const stateProject: ProjectType | undefined = state?.project;
 
-	const inputRef = useRef<HTMLInputElement>(null);
-	const fileInputRef = useRef<HTMLInputElement>(null);
-	const conversationRef = useRef<Record<string, string> | null>(null);
-	const bottomRef = useRef<HTMLDivElement>(null);
+	// Always confirm the project with the backend. The copy passed during
+	// navigation is shown instantly; the fetched (and locally updated) copy wins.
+	const {
+		data: fetchedProject,
+		error: getProjectError,
+		refetch: refetchProject,
+	} = projectsServices.useGetProjectById(id);
+	const project: ProjectType | null = fetchedProject ?? stateProject ?? null;
+	const hasProject = !!(stateProject || fetchedProject);
+
+	const { mutateAsync: updateProject } = projectsServices.useUpdateProject();
+
+	// Saved requirement messages (the backend stores each intake message in the
+	// project conversation). Older projects may also hold retired interview answers,
+	// which are not part of the BRD & SRD conversation.
+	const { data: chatHistory } = chatServices.useGetChatHistory(hasProject ? id : undefined);
+	const savedIntakeMessages = useMemo(
+		() =>
+			(chatHistory?.conversation ?? [])
+				.filter((entry) => entry.q === INTAKE_MESSAGE_LABEL && entry.a)
+				.map((entry) => entry.a),
+		[chatHistory],
+	);
+
+	// Shared BRD/SRD links for this project (cached; one request per visit).
+	const brdSrdLinks = requirementsServices.useBrdSrdLinks(id, hasProject);
 
 	const {
-		mutate: updateProject,
-		isPending: isUpdatingProject,
-		error: updateProjectError,
-		isSuccess: isSuccessUpdateProject,
-	} = projectsServices.useUpdateProject();
-
-	const {
-		data: chatHistory,
-		error: getChatHistoryError,
-		isLoading: isGettingChatHistory,
-		// isSuccess: isSuccessGetChatHistory,
-	} = chatServices.useGetChatHistory(id);
-	const {
-		mutate: saveChatHistory,
-		// isPending: isSavingChatHistory,
-		// error: saveChatHistoryError,
-		// isSuccess: isSuccessSaveChatHistory,
-	} = chatServices.useSaveChatHistory();
-	const {
-		mutateAsync: startChat,
-		error: getQuestionError,
-		isPending: isGettingQuestion,
-		// isSuccess: isSuccessGetQuestion,
-	} = chatServices.useStartChat();
-	const {
-		mutateAsync: submitAnswer,
-		error: submitAnswerError,
-		isPending: isSubmittingAnswer,
-		// isSuccess: isSuccessSubmitAnswer,
-	} = chatServices.useSendMessage();
-	const {
-		mutateAsync: resetChat,
-		error: resetChatError,
-		isPending: isResettingChat,
-		isSuccess: isSuccessResetChat,
-	} = chatServices.useResetChat();
-	const {
-		mutateAsync: generateProjectContent,
-		error: generateProjectContentError,
-		isPending: isGeneratingProjectContent,
-		// isSuccess: isSuccessGenerateProjectContent,
+		mutateAsync: generateUserStories,
+		error: generateUserStoriesError,
+		isPending: isGeneratingUserStories,
 	} = projectsServices.useGenerateProjectContent();
 	const {
-		mutateAsync: getProjectDocuments,
-		error: getProjectDocumentsError,
-		isPending: isGettingProjectDocuments,
-		// isSuccess: isSuccessGetProjectDocuments,
-	} = projectsServices.useGetProjectDocuments();
+		data: userStories,
+		error: userStoriesError,
+		isLoading: isLoadingUserStories,
+		refetch: refetchUserStories,
+	} = projectsServices.useGetUserStories(id);
 
-	const handleUpdateProject = (updatedProject: ProjectType) => {
-		setUpdatedProject(updatedProject);
-		updateProject(updatedProject);
+	// The edit dialog shows "Updating..." while this runs and keeps itself open
+	// (with the user's edits and the error) if it fails. On success the cached
+	// project is updated in place, so the details card refreshes without a reload.
+	const handleUpdateProject = async (updated: ProjectType) => {
+		await updateProject(updated);
+		toast({
+			title: "Updated successfully",
+			description: "Project details have been saved.",
+		});
 	};
 
-	const handleTranscript = (text: string, isFinal: boolean) => {
-		if (inputRef.current) {
-			if (isFinal) {
-				setText(text);
-			}
-
-			inputRef.current.value = text;
+	const handleGenerateUserStories = async () => {
+		if (!id || isGeneratingUserStories) return;
+		try {
+			await generateUserStories(id);
+			await queryClient.invalidateQueries({ queryKey: ["user-stories", id] });
+			toast({ title: "User stories generated", description: "The latest user stories are shown below." });
+		} catch {
+			// Shown inline from the mutation state.
 		}
 	};
 
-	const handleVoiceStart = () => {
-		console.log("voice start");
-		handleImageRemove();
-		setText("");
-	};
-
-	const handleVoiceStop = () => {
-		console.log("voice stop");
-	};
-
-	const handleVoiceError = (error: string) => {
-		console.error("voice error", error);
-	};
-
-	// const handleImageSelect = (file: {
-	// 	dataUrl: string | ArrayBuffer;
-	// 	files: FileList;
-	// }) => {
-	// 	setImage(file);
-	// };
-
-	const handleImageRemove = () => {
-		setImage(null);
-		if (fileInputRef.current) {
-			fileInputRef.current.value = "";
-		}
-	};
-
-	const setAnswer = (data: AnswerType) => {
-		if ("followUp" in data) {
-			setChat((prev) => [
-				...(prev || []),
-				{ content: `Follow up: ${data.followUpQuestion}`, isMe: false },
-			]);
-		} else if ("message" in data && !data.question) {
-			setChat((prev) => [
-				...(prev || []),
-				{ content: data.message, isMe: false },
-			]);
-
-			generateProjectContent(id!).then(() => {
-				getProjectDocuments(id!).then((res) => {
-					setChat((prev) => [
-						...(prev || []),
-						{
-							content: "Here are the documents for your project",
-							downloadUrls: [{ key: "download", url: res.downloadableUrl }],
-							isMe: false,
-						},
-					]);
-				});
-			});
-		} else if ("question" in data) {
-			setChat((prev) => [
-				...(prev || []),
-				{ content: data.question, isMe: false },
-			]);
-		}
-	};
-
-	const handleSend = async () => {
-		const answer = text?.trim();
-
-		if (answer.length && chat?.at(-1)?.content?.length) {
-			setText("");
-
-			if (inputRef.current) {
-				inputRef.current.value = "";
-			}
-
-			setChat((prev) => [...(prev || []), { content: answer, isMe: true }]);
-
-			const data = await submitAnswer({
-				User_message: answer,
-				projectId: id!,
-			});
-
-			setAnswer({
-				question: data.response,
-			});
-
-			conversationRef.current = {
-				...(conversationRef.current || {}),
-				[chat.at(-1)!.content]: answer,
-			};
-		}
-	};
-
-	const handleSkipAnswer = async () => {
-		const answer = "skip";
-
-		if (chat?.at(-1)?.content?.length) {
-			setChat((prev) => [...(prev || []), { content: answer, isMe: true }]);
-
-			const data = await submitAnswer({
-				User_message: answer,
-				projectId: id!,
-			});
-
-			setAnswer({
-				question: data.response,
-			});
-
-			conversationRef.current = {
-				...(conversationRef.current || {}),
-				[chat.at(-1)!.content]: answer,
-			};
-		}
-	};
-
-	const handleResetChat = async () => {
-		if (!id) return;
-
-		await resetChat(id!);
-
-		setChat(null);
-		conversationRef.current = null;
-		setText("");
-		if (inputRef.current) {
-			inputRef.current.value = "";
-		}
-
-		load();
-	};
-
-	const handleCopyErrorClick = () => {};
-
-	const load = async () => {
-		if (chatHistory && id) {
-			const question = await startChat(id);
-
-			let previousChatHistory =
-				chatHistory?.conversationHistory?.[0]?.conversation
-					?.split?.("\n")
-					?.map?.((item) => {
-						const [user, content] = item?.split?.(": ") || [];
-
-						return {
-							content,
-							isMe: user.toLowerCase() === "user",
-						};
-					})
-					?.filter?.((item) => item.content) || [];
-
-			// Transform the chat history array into question-answer pairs
-			const conversationObj =
-				previousChatHistory?.reduce?.((acc, curr, index, arr) => {
-					if (!curr.isMe && index + 1 < arr.length && arr[index + 1].isMe) {
-						acc[curr.content] = arr[index + 1].content;
+	// The project could not be loaded (e.g. deleted, or a wrong link).
+	if (getProjectError && !project) {
+		return (
+			<div className="flex flex-col gap-8">
+				<div className="flex items-center gap-2">
+					<div
+						className="cursor-pointer rounded-full p-1.5 bg-raise-surface text-primary ring-1 ring-raise-border hover:bg-raise-champagne/40 transition-colors duration-200"
+						onClick={() => navigate("/")}
+					>
+						<ArrowLeft className="size-5" />
+					</div>
+					<h1 className="text-2xl font-semibold">Project unavailable</h1>
+				</div>
+				<InlineError
+					className="max-w-2xl"
+					title={
+						getErrorStatus(getProjectError) === 404
+							? "Project not found"
+							: "Couldn't load this project"
 					}
-
-					return acc;
-				}, {} as Record<string, string>) || {};
-
-			if (question.response) {
-				const chat = [...(previousChatHistory || [])];
-
-				setChat(chat);
-
-				setAnswer({
-					question: question.response,
-				});
-
-				conversationRef.current = {
-					...conversationObj,
-					...(conversationRef.current || {}),
-				};
-
-				return;
-			}
-
-			setChat([...(previousChatHistory || [])]);
-
-			setAnswer({
-				question: question.response,
-			});
-
-			conversationRef.current = {
-				...conversationObj,
-				...(conversationRef.current || {}),
-			};
-		}
-	};
-
-	// Load project
-	useEffect(() => {
-		if (state.project) {
-			setProject(state.project);
-		}
-	}, [state.project]);
-
-	// Load chat history and get first question
-	useEffect(() => {
-		if (chatHistory) {
-			load();
-		}
-	}, [chatHistory]);
-
-	// Notify user about project update status
-	useEffect(() => {
-		if (isUpdatingProject) {
-			setProject(updatedProject);
-
-			toast({
-				title: "Updating Project",
-				description: "Please wait while we update your project",
-			});
-
-			return;
-		}
-
-		if (updateProjectError) {
-			setProject(state.project);
-
-			toast({
-				title: "Error",
-				description: "Failed to update project",
-				variant: "destructive",
-			});
-
-			return;
-		}
-
-		if (isSuccessUpdateProject) {
-			toast({
-				title: "Success",
-				description: "Project updated successfully",
-			});
-
-			return;
-		}
-	}, [
-		isUpdatingProject,
-		updateProjectError,
-		isSuccessUpdateProject,
-		state.project,
-	]);
-
-	// Notify user about chat reset status
-	useEffect(() => {
-		if (isResettingChat) {
-			toast({
-				title: "Resetting Chat",
-				description: "Please wait while we reset your chat",
-			});
-
-			return;
-		}
-
-		if (resetChatError) {
-			toast({
-				title: "Error",
-				description: "Failed to reset chat",
-				variant: "destructive",
-			});
-
-			return;
-		}
-
-		if (isSuccessResetChat) {
-			toast({
-				title: "Success",
-				description: "Chat reset successfully",
-			});
-		}
-	}, [isResettingChat, resetChatError, isSuccessResetChat]);
-
-	// Save chat history on unmount and when conversation changes
-	useEffect(() => {
-		return () => {
-			if (conversationRef.current) {
-				saveChatHistory({
-					projectId: id,
-					conversation: conversationRef.current,
-				});
-			}
-		};
-	}, []);
-
-	// Scroll to bottom of chat
-	useEffect(() => {
-		if (bottomRef.current) {
-			bottomRef.current.scrollIntoView({ behavior: "smooth" });
-		}
-	}, [chat]);
+					error={getProjectError}
+					action={
+						<div className="flex gap-2">
+							{getErrorStatus(getProjectError) !== 404 && (
+								<Button size="sm" variant="outline" onClick={() => refetchProject()}>
+									Retry
+								</Button>
+							)}
+							<Button size="sm" onClick={() => navigate("/")}>
+								Back to Requirements
+							</Button>
+						</div>
+					}
+				/>
+			</div>
+		);
+	}
 
 	return (
 		<div className="flex flex-col gap-8">
 			<div className="flex items-center gap-2">
 				<div
-					className="cursor-pointer rounded-full p-1.5 bg-[#F3E5F5] hover:bg-[#E1BEE7] transition-colors duration-300"
+					className="cursor-pointer rounded-full p-1.5 bg-raise-surface text-primary ring-1 ring-raise-border hover:bg-raise-champagne/40 transition-colors duration-200"
 					onClick={() => navigate(-1)}
 				>
-					<ArrowLeft className="size-5" color="#AB47BC" />
+					<ArrowLeft className="size-5" />
 				</div>
-				<h1 className="text-2xl font-bold">New Requirement</h1>
+				<h1 className="text-2xl font-semibold">New Requirement</h1>
 			</div>
 
-			<div className="flex gap-8 items-start">
-				<Card className="flex-1">
+			<div className="flex flex-col gap-8 lg:flex-row lg:items-start">
+				<Card className="min-w-0 flex-1">
 					<Tabs
 						defaultValue="documents"
 						className="px-4 flex flex-col gap-4 pb-6"
 					>
-						<div className="flex flex-row gap-4 py-4 border-b border-[#E0E0E0] justify-between items-center">
-							<div className="flex items-center gap-2">
-								<p className="text-lg font-semibold">{project?.projectName}</p>
-								<Button
-									variant="ghost"
-									size="sm"
-									onClick={handleResetChat}
-									disabled={isResettingChat}
-									title="Reset Chat Session"
-								>
-									<RefreshCcw className="size-4" />
-									Reset
-								</Button>
-							</div>
+						<div className="flex flex-wrap gap-4 py-4 border-b border-border justify-between items-center">
+							<p className="font-display text-lg font-semibold">{project?.projectName}</p>
 							<TabsList className="bg-transparent border">
 								<TabsTrigger
 									value="documents"
-									className="data-[state=active]:bg-[#F3E5F5] data-[state=active]:text-[#8E24AA]"
+									className="data-[state=active]:bg-raise-surface data-[state=active]:text-primary data-[state=active]:font-semibold"
 								>
 									Documents
-								</TabsTrigger>
-								<TabsTrigger
-									disabled
-									value="diagrams"
-									className="data-[state=active]:bg-[#F3E5F5] data-[state=active]:text-[#8E24AA]"
-								>
-									Diagrams
 								</TabsTrigger>
 							</TabsList>
 						</div>
 						<TabsContent value="documents">
-							<Tabs defaultValue="entry" className="flex flex-col gap-6">
-								<TabsList className="border w-full justify-start">
+							<Tabs defaultValue="brd-srd" className="flex flex-col gap-6">
+								<TabsList className="border w-full justify-start overflow-x-auto">
 									<TabsTrigger
-										className="data-[state=active]:bg-[#F3E5F5] data-[state=active]:text-[#8E24AA]"
-										value="entry"
+										className="data-[state=active]:bg-raise-surface data-[state=active]:text-primary data-[state=active]:font-semibold"
+										value="stories"
 									>
-										Entry
+										User Stories
+									</TabsTrigger>
+									<TabsTrigger
+										className="data-[state=active]:bg-raise-surface data-[state=active]:text-primary data-[state=active]:font-semibold"
+										value="brd-srd"
+										title="Business Requirements Document & Software Requirements Document"
+									>
+										BRD &amp; SRD
 									</TabsTrigger>
 									<TabsTrigger
 										disabled
-										className="data-[state=active]:bg-[#F3E5F5] data-[state=active]:text-[#8E24AA]"
-										value="wbs"
-									>
-										WBS
-									</TabsTrigger>
-									<TabsTrigger
-										disabled
-										className="data-[state=active]:bg-[#F3E5F5] data-[state=active]:text-[#8E24AA]"
-										value="srs"
-									>
-										SRS
-									</TabsTrigger>
-									<TabsTrigger
-										disabled
-										className="data-[state=active]:bg-[#F3E5F5] data-[state=active]:text-[#8E24AA]"
+										className="data-[state=active]:bg-raise-surface data-[state=active]:text-primary data-[state=active]:font-semibold"
 										value="3pe"
 									>
 										3 Points Estimate
 									</TabsTrigger>
 								</TabsList>
-								<TabsContent
-									value="entry"
-									className="w-full flex flex-col gap-6"
-								>
-									<ScrollArea className="w-full aspect-video">
-										<div className="flex flex-col gap-4 w-full pe-4">
-											{chat?.map((item, index) => (
-												<Message
-													key={`message-${index}`}
-													content={item.content}
-													isMe={item.isMe}
-													downloadUrls={item.downloadUrls}
-												/>
-											))}
-											<div ref={bottomRef} className="h-0 w-full" />
-											{(isGettingQuestion ||
-												isGettingChatHistory ||
-												isSubmittingAnswer ||
-												isGeneratingProjectContent ||
-												isGettingProjectDocuments) && (
-												<div className="flex items-center justify-center w-full">
-													<p className="text-sm text-muted-foreground flex items-center gap-0.5">
-														{isGettingQuestion
-															? "AI BA is thinking"
-															: isGettingChatHistory
-															? "Loading previous chat history"
-															: isSubmittingAnswer
-															? "AI BA is thinking"
-															: isGeneratingProjectContent
-															? "Generating project content"
-															: isGettingProjectDocuments
-															? "Getting project documents download links"
-															: null}
-														<span className="inline-flex w-5">
-															<span className="animate-bounce delay-0">
-																<Dot className="size-5" />
-															</span>
-															<span className="animate-bounce delay-100">
-																<Dot className="size-5" />
-															</span>
-															<span className="animate-bounce delay-200">
-																<Dot className="size-5" />
-															</span>
-														</span>
-													</p>
-												</div>
+								<TabsContent value="stories" className="flex flex-col gap-4">
+									<div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-raise-surface/30 px-4 py-3">
+										<p className="text-sm text-muted-foreground">
+											{isGeneratingUserStories
+												? "Generating user stories. This usually takes about a minute."
+												: "User stories are generated from this project's saved requirements."}
+										</p>
+										<Button
+											size="sm"
+											onClick={handleGenerateUserStories}
+											disabled={isGeneratingUserStories}
+											aria-busy={isGeneratingUserStories}
+										>
+											{isGeneratingUserStories ? (
+												<Loader2 className="size-4 animate-spin" />
+											) : (
+												<Sparkles className="size-4" />
 											)}
-											{(getChatHistoryError ||
-												getQuestionError ||
-												submitAnswerError ||
-												generateProjectContentError ||
-												getProjectDocumentsError) && (
-												<div className="flex items-center justify-center w-full gap-2 flex-wrap">
-													<ErrorMessage error={getChatHistoryError} />
-													<ErrorMessage error={getQuestionError} />
-													<ErrorMessage error={submitAnswerError} />
-													<ErrorMessage error={generateProjectContentError} />
-													<ErrorMessage error={getProjectDocumentsError} />
-													<Button
-														onClick={handleCopyErrorClick}
-														variant="ghost"
-														size="sm"
-														className="gap-2"
+											{isGeneratingUserStories ? "Generating…" : "Generate user stories"}
+										</Button>
+									</div>
+									<InlineError title="Couldn't generate user stories" error={generateUserStoriesError} />
+									<ScrollArea className="w-full aspect-video">
+										<div className="flex flex-col gap-4 pe-4">
+											{isLoadingUserStories ? (
+												<p className="text-sm text-muted-foreground">Loading user stories…</p>
+											) : userStoriesError ? (
+												getErrorStatus(userStoriesError) === 404 ? (
+													<div className="rounded-xl border border-dashed bg-raise-surface/30 p-8 text-center">
+														<p className="font-display font-semibold">No user stories yet</p>
+														<p className="mt-1 text-sm text-muted-foreground">
+															Complete the requirements intake in the BRD & SRD tab, then select Generate user stories.
+														</p>
+													</div>
+												) : (
+													<InlineError
+														title="Couldn't load user stories"
+														error={userStoriesError}
+														action={
+															<Button
+																size="sm"
+																variant="outline"
+																onClick={() => refetchUserStories()}
+															>
+																Retry
+															</Button>
+														}
+													/>
+												)
+											) : (
+												userStories?.epics?.map((epic) => (
+													<div
+														key={epic.epic}
+														className="rounded-xl border bg-card p-5 shadow-soft"
 													>
-														<CopyIcon className="size-4" />
-														Copy error and send to Dev
-													</Button>
-												</div>
+														<h3 className="font-display text-base font-semibold text-primary">
+															{epic.epic}
+														</h3>
+														<div className="mt-3 flex flex-col gap-4">
+															{epic.details?.userStories?.map((story, index) => (
+																<div
+																	key={`${epic.epic}-${index}`}
+																	className="border-l-2 border-raise-gold/70 pl-4"
+																>
+																	<p className="text-sm font-medium">
+																		<span className="text-muted-foreground">
+																			{story.userStory?.trim()}
+																		</span>{" "}
+																		{story.story}
+																	</p>
+																	{story.acceptanceCriteria?.length > 0 && (
+																		<ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-muted-foreground">
+																			{story.acceptanceCriteria.map((criterion, i) => (
+																				<li key={i}>{criterion}</li>
+																			))}
+																		</ul>
+																	)}
+																</div>
+															))}
+														</div>
+													</div>
+												))
 											)}
 										</div>
 										<ScrollBar />
 									</ScrollArea>
-									<div className="flex items-center gap-2 h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-base ring-offset-background file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 md:text-sm">
-										<div className="flex items-center gap-1">
-											<VoiceInput
-												onTranscript={handleTranscript}
-												onStart={handleVoiceStart}
-												onStop={handleVoiceStop}
-												onError={handleVoiceError}
-											/>
-											{/* <FileInput onFileSelect={handleImageSelect} /> */}
-										</div>
-										{image?.files ? (
-											<HoverCard>
-												<HoverCardContent
-													side="top"
-													className="p-0 relative overflow-hidden rounded w-fit"
-												>
-													<div className="absolute w-full h-full bg-gradient-to-br from-black/70 to-transparent" />
-													<X
-														className="size-5 cursor-pointer text-white absolute top-2 right-2"
-														onClick={handleImageRemove}
-													/>
-													<img
-														className="rounded max-h-60 min-h-32"
-														src={image.dataUrl as string}
-														alt="image"
-													/>
-												</HoverCardContent>
-												<HoverCardTrigger className="flex items-center justify-between gap-2 w-full">
-													<p className="text-sm text-muted-foreground w-full truncate">
-														{image.files[0].name}
-													</p>
-													<X
-														className="size-5 cursor-pointer text-muted-foreground"
-														onClick={handleImageRemove}
-													/>
-												</HoverCardTrigger>
-											</HoverCard>
-										) : (
-											<input
-												ref={inputRef}
-												onKeyUp={(e) => {
-													if (e.key === "Enter" && text.length) {
-														handleSend();
-													}
-												}}
-												disabled={false}
-												onChange={(e) => setText(e.target.value)}
-												type="text"
-												placeholder="Type your answer here..."
-												className="w-full bg-transparent focus:outline-none active:outline-none focus-visible:outline-none"
-											/>
-										)}
-
-										<div className="flex items-center gap-3.5">
-											<Button
-												onClick={handleSend}
-												disabled={
-													(!text.length && !image?.files.length) ||
-													isSubmittingAnswer ||
-													isGettingQuestion ||
-													isGettingChatHistory ||
-													isGeneratingProjectContent ||
-													isGettingProjectDocuments
-												}
-												variant="ghost"
-												className="w-fit h-fit px-0 py-0"
-											>
-												<SendHorizonal className="size-5" />
-											</Button>
-											<Button
-												disabled={
-													isSubmittingAnswer ||
-													isGettingQuestion ||
-													isGettingChatHistory ||
-													isGeneratingProjectContent ||
-													isGettingProjectDocuments
-												}
-												onClick={handleSkipAnswer}
-												variant="ghost"
-												className="w-fit h-fit px-0 py-0"
-											>
-												Skip
-											</Button>
-										</div>
-									</div>
 								</TabsContent>
-								<TabsContent value="wbs">
-									<div>
-										<p>WBS</p>
-									</div>
-								</TabsContent>
-								<TabsContent value="srs">
-									<div>
-										<p>SRS</p>
-									</div>
+								{/* Kept mounted so the conversation survives tab switches. */}
+								<TabsContent value="brd-srd" forceMount className="data-[state=inactive]:hidden">
+									{id && (
+										<BrdSrdPanel
+											projectId={id}
+											savedMessages={savedIntakeMessages}
+											links={brdSrdLinks}
+										/>
+									)}
 								</TabsContent>
 								<TabsContent value="3pe">
 									<div>
@@ -737,23 +296,18 @@ const Project = () => {
 								</TabsContent>
 							</Tabs>
 						</TabsContent>
-						<TabsContent value="diagrams">
-							<div>
-								<p>Diagrams</p>
-							</div>
-						</TabsContent>
 					</Tabs>
 				</Card>
 
 				{project && (
-					<Card className="max-w-sm w-1/4">
-						<CardHeader className="flex flex-row justify-between px-6 py-4 border-b border-[#E0E0E0]">
+					<Card className="w-full lg:w-1/4 lg:max-w-sm">
+						<CardHeader className="flex flex-row items-center justify-between px-6 py-4 border-b border-border bg-raise-surface/40">
 							<CardTitle className="text-lg">Project Details</CardTitle>
 							<EditProjectDialog
 								project={project}
 								onUpdate={handleUpdateProject}
 							>
-								<Edit className="size-6 cursor-pointer" color="#A3A3A3" />
+								<Edit className="size-5 cursor-pointer text-muted-foreground transition-colors hover:text-raise-gold" />
 							</EditProjectDialog>
 						</CardHeader>
 						<CardContent className="flex flex-col gap-6 p-6">

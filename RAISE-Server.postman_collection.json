@@ -1,0 +1,269 @@
+{
+	"info": {
+		"_postman_id": "5b17f706-918c-4a49-9407-c64a6aaa0739",
+		"name": "RAISE-Server",
+		"description": "Postman collection for Project Management API endpoints.",
+		"schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+		"_exporter_id": "14569322"
+	},
+	"item": [
+		{
+			"name": "Create Project",
+			"request": {
+				"method": "POST",
+				"header": [
+					{
+						"key": "Content-Type",
+						"value": "application/json"
+					}
+				],
+				"body": {
+					"mode": "raw",
+					"raw": "{\n    \"ProjectName\": \"RAISE Updated\",\n    \"StartDate\": \"2024-12-01\",\n    \"EndDate\": \"2024-12-31\",\n    \"Status\": \"Active\",\n    \"CreatedBy\": \"sneha\",\n    \"ClientName\":\"RAISE\",\n    \"ProjectManager\":\"john peppe\",\n    \"ProductOwner\":\"Ahmad Damlaki\",\n    \"BusinessAnalysts\":\"Ali haidar\"\n}"
+				},
+				"url": {
+					"raw": "{{baseUrl}}/project",
+					"host": [
+						"{{baseUrl}}"
+					],
+					"path": [
+						"project"
+					]
+				},
+				"description": "Create a new project."
+			},
+			"response": []
+		},
+		{
+			"name": "Get All Projects",
+			"request": {
+				"method": "GET",
+				"header": [],
+				"url": {
+					"raw": "{{baseUrl}}/projects",
+					"host": [
+						"{{baseUrl}}"
+					],
+					"path": [
+						"projects"
+					]
+				},
+				"description": "Retrieve all projects."
+			},
+			"response": []
+		},
+		{
+			"name": "Get Project by ID",
+			"request": {
+				"method": "GET",
+				"header": [],
+				"url": {
+					"raw": "{{baseUrl}}/project/2",
+					"host": [
+						"{{baseUrl}}"
+					],
+					"path": [
+						"project",
+						"2"
+					]
+				},
+				"description": "Retrieve a project by its ID."
+			},
+			"response": []
+		},
+		{
+			"name": "Generate Content and Diagrams",
+			"request": {
+				"method": "POST",
+				"header": [
+					{
+						"key": "Content-Type",
+						"value": "application/json"
+					}
+				],
+				"body": {
+					"mode": "raw",
+					"raw": "{\"project_details\":{\"What problem are we trying to solve and how will the product solve that problem?\":\"It takes lot of time to create Documents like SRS, 3 point estimate etc for projects manually by Business Analysts. We are trying to build a chatbot kind of tool that Automates it\",\"What are the customer's needs or pain points and how are we currently solving these needs or pain points?\":\"time and energy spent on these are huge and it is mostly repetitive work, by automating it we save a lot of time and increase efficiency\",\"What is the company about, vision and unique selling point, link for website, etc. if any?\":\"RAISE\",\"How will we differentiate our product from competitors?\":\"We will differentiate our product by offering a user-friendly chatbot tool that specifically focuses on automating the creation of essential project documents like SRS and 3-point estimates, which significantly reduces the time and effort required by Business Analysts. Unlike competitors, our solution will prioritize efficiency and ease of use, providing tailored templates and smart suggestions based on project requirements. This targeted approach will enhance productivity and streamline workflow, setting us apart in the market.\",\"Who is the target audience?\":\"The target audience is Business Analysts who are responsible for creating project documents like SRS and 3-point estimates.\",\"What are the goals and key performance indicators (KPIs)?\":\"The goals of the product are to automate the creation of essential project documents, reduce the time and effort spent by Business Analysts, and enhance productivity and workflow efficiency.\\n\\nKey Performance Indicators (KPIs) could include:\\n\\n1. **Time saved in document creation**: Measure the reduction in hours spent on generating documents using the tool compared to manual methods.\\n2. **User adoption rate**: Track the number of Business Analysts using the chatbot tool regularly.\\n3. **User satisfaction score**: Gather feedback from users to assess their satisfaction with the tool’s usability and efficiency.\\n4. **Document accuracy**: Measure the accuracy and completeness of the documents generated compared to manually created documents.\\n5. **Reduction in repetitive tasks**: Track the decrease in time spent on repetitive document-related tasks.\\n6. **Return on investment (ROI)**: Assess the impact of the tool on overall project delivery timelines and cost savings.\",\"What are the technical constraints and possibilities?\":\"The technical constraints and possibilities for building the chatbot tool to automate document creation may include:\\n\\n**Constraints:**\\n1. **Natural Language Processing (NLP) Limitations**: Accurately understanding and interpreting user queries and project requirements could be challenging.\\n2. **Integration with Existing Tools**: Ensuring seamless integration with existing project management and documentation tools might require additional development efforts.\\n3. **Data Security and Privacy**: Protecting sensitive project information while using the tool will necessitate strong security measures.\\n4. **User Interface Design**: Creating an intuitive and user-friendly interface may pose design and usability challenges.\\n5. **Scalability**: The system must be able to handle a growing number of users and document requests without performance degradation.\\n\\n**Possibilities:**\\n1. **Template Library**: Develop a comprehensive library of templates for SRS and 3-point estimates that the chatbot can easily access and customize.\\n2. **AI-Driven Suggestions**: Utilize AI to provide smart suggestions based on user input and project context, enhancing the quality of generated documents.\\n3. **User Learning**: Implement machine learning to adapt the chatbot's responses based on user feedback and historical data, improving efficiency over time.\\n4. **Collaboration Features**: Enable real-time collaboration features where multiple users can work on documents simultaneously.\\n5. **Multi-Channel Access**: Offer the chatbot on various platforms (web, mobile, etc.) to enhance accessibility for Business Analysts. \\n\\nOverall, while there are certain technical constraints to navigate, there are also significant opportunities for innovation and efficiency in automating document creation.\"}}"
+				},
+				"url": {
+					"raw": "{{baseUrl}}/project/1/content",
+					"host": [
+						"{{baseUrl}}"
+					],
+					"path": [
+						"project",
+						"1",
+						"content"
+					]
+				},
+				"description": "Generate documentation and diagrams for a project."
+			},
+			"response": []
+		},
+		{
+			"name": "Get All Documentation for a Project",
+			"request": {
+				"method": "GET",
+				"header": [],
+				"url": {
+					"raw": "{{baseUrl}}/project/1/content/documentation/SRS",
+					"host": [
+						"{{baseUrl}}"
+					],
+					"path": [
+						"project",
+						"1",
+						"content",
+						"documentation",
+						"SRS"
+					]
+				},
+				"description": "Retrieve all documentation for a specific project."
+			},
+			"response": []
+		},
+		{
+			"name": "Get Specific Documentation",
+			"request": {
+				"method": "GET",
+				"header": [],
+				"url": {
+					"raw": "{{baseUrl}}/project/2/content/documentation/SRS",
+					"host": [
+						"{{baseUrl}}"
+					],
+					"path": [
+						"project",
+						"2",
+						"content",
+						"documentation",
+						"SRS"
+					]
+				},
+				"description": "Retrieve specific documentation by type for a project."
+			},
+			"response": []
+		},
+		{
+			"name": "Get All Diagrams for a Project",
+			"request": {
+				"method": "GET",
+				"header": [],
+				"url": {
+					"raw": "{{baseUrl}}/project/2/content/diagram",
+					"host": [
+						"{{baseUrl}}"
+					],
+					"path": [
+						"project",
+						"2",
+						"content",
+						"diagram"
+					]
+				},
+				"description": "Retrieve all diagrams for a specific project."
+			},
+			"response": []
+		},
+		{
+			"name": "Get Specific Diagram",
+			"request": {
+				"method": "GET",
+				"header": [],
+				"url": {
+					"raw": "{{baseUrl}}/project/:project_id/content/diagram/:diagram_type",
+					"host": [
+						"{{baseUrl}}"
+					],
+					"path": [
+						"project",
+						":project_id",
+						"content",
+						"diagram",
+						":diagram_type"
+					],
+					"variable": [
+						{
+							"key": "project_id"
+						},
+						{
+							"key": "diagram_type"
+						}
+					]
+				},
+				"description": "Retrieve specific diagram by type for a project."
+			},
+			"response": []
+		},
+		{
+			"name": "Download Project Content",
+			"request": {
+				"method": "GET",
+				"header": [],
+				"url": {
+					"raw": "{{baseUrl}}/project/1/download",
+					"host": [
+						"{{baseUrl}}"
+					],
+					"path": [
+						"project",
+						"1",
+						"download"
+					]
+				},
+				"description": "Download all documentation and diagrams for a project in a ZIP file."
+			},
+			"response": []
+		},
+		{
+			"name": "delete",
+			"request": {
+				"method": "DELETE",
+				"header": [],
+				"url": {
+					"raw": "{{baseUrl}}/project/2",
+					"host": [
+						"{{baseUrl}}"
+					],
+					"path": [
+						"project",
+						"2"
+					]
+				}
+			},
+			"response": []
+		},
+		{
+			"name": "generate-answer",
+			"request": {
+				"method": "POST",
+				"header": [],
+				"body": {
+					"mode": "raw",
+					"raw": "{\r\n \"question\": \"How will we differentiate our product from competitors?\",\r\n \"context\": {\r\n \"What problem are we trying to solve and how will the product solve that problem?\": \"We are trying to solve the problem of manual creation of SRS document. Hence, we are building the project assistant chatbot which will take the project details and create the SRS document automatically\",\r\n \"What are the customer's needs or pain points and how are we currently solving these needs or pain points?\": \"customer need is to create the SRS project document automatically as the manual process involves high time. RAISE chatbot will solve the need\",\r\n \"What is the company about, vision and unique selling point, link for website, etc. if any?\": \"RAISE builds cutting edge AI solutions for clients.\"\r\n }\r\n}",
+					"options": {
+						"raw": {
+							"language": "json"
+						}
+					}
+				},
+				"url": {
+					"raw": "{{baseUrl}}/generate-answer",
+					"host": [
+						"{{baseUrl}}"
+					],
+					"path": [
+						"generate-answer"
+					]
+				}
+			},
+			"response": []
+		}
+	],
+	"variable": [
+		{
+			"key": "baseUrl",
+			"value": "http://localhost:5000"
+		}
+	]
+}

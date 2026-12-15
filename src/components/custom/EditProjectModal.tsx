@@ -13,10 +13,13 @@ import { ProjectType } from "~/services";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { useState } from "react";
+import { Loader2 } from "lucide-react";
+import { InlineError } from "./InlineError";
 
 type EditProjectDialogProps = {
 	project: ProjectType;
-	onUpdate: (project: ProjectType) => void;
+	/** Saves the project. Reject (throw) to keep the dialog open and show the error. */
+	onUpdate: (project: ProjectType) => Promise<unknown> | void;
 	children?: React.ReactNode;
 };
 
@@ -27,8 +30,10 @@ const Input_ = ({
 	name,
 	onChange,
 	required,
+	disabled,
 }: {
 	label: string;
+	disabled?: boolean;
 	placeholder: string;
 	name: string;
 	value?: string;
@@ -38,7 +43,7 @@ const Input_ = ({
 	return (
 		<div className="flex flex-col gap-2">
 			<Label htmlFor={name}>
-				{label} {required && <span className="text-red-500">*</span>}
+				{label} {required && <span className="text-raise-gold">*</span>}
 			</Label>
 			<Input
 				type="text"
@@ -47,6 +52,7 @@ const Input_ = ({
 				onChange={(e) => onChange({ [name]: e.target.value })}
 				name={name}
 				required={required}
+				disabled={disabled}
 			/>
 		</div>
 	);
@@ -58,9 +64,38 @@ export function EditProjectDialog({
 	children,
 }: EditProjectDialogProps) {
 	const [values, setValues] = useState<ProjectType>(project);
+	const [open, setOpen] = useState(false);
+	const [isSaving, setIsSaving] = useState(false);
+	const [saveError, setSaveError] = useState<unknown>(null);
+
+	const handleOpenChange = (next: boolean) => {
+		// Keep the dialog (and the user's edits) in place while saving.
+		if (isSaving) return;
+
+		if (next) {
+			setValues(project);
+			setSaveError(null);
+		}
+		setOpen(next);
+	};
+
+	const handleSave = async () => {
+		setIsSaving(true);
+		setSaveError(null);
+
+		try {
+			await onUpdate({ ...project, ...values });
+			setOpen(false);
+		} catch (error) {
+			// Stay open with the entered values so the user can retry.
+			setSaveError(error);
+		} finally {
+			setIsSaving(false);
+		}
+	};
 
 	return (
-		<Dialog>
+		<Dialog open={open} onOpenChange={handleOpenChange}>
 			<DialogTrigger asChild>
 				{children ? (
 					children
@@ -85,6 +120,7 @@ export function EditProjectDialog({
 							setValues((prev) => ({ ...prev, ...value }));
 						}}
 						required
+						disabled={isSaving}
 					/>
 					<Input_
 						label="Client Name"
@@ -95,6 +131,7 @@ export function EditProjectDialog({
 							setValues((prev) => ({ ...prev, ...value }));
 						}}
 						required
+						disabled={isSaving}
 					/>
 					<Input_
 						label="Project Manager"
@@ -105,6 +142,7 @@ export function EditProjectDialog({
 							setValues((prev) => ({ ...prev, ...value }));
 						}}
 						required
+						disabled={isSaving}
 					/>
 					<Input_
 						label="Product Owner"
@@ -115,6 +153,7 @@ export function EditProjectDialog({
 							setValues((prev) => ({ ...prev, ...value }));
 						}}
 						required
+						disabled={isSaving}
 					/>
 					<Input_
 						label="Business Analyst"
@@ -125,30 +164,39 @@ export function EditProjectDialog({
 							setValues((prev) => ({ ...prev, ...value }));
 						}}
 						required
+						disabled={isSaving}
 					/>
 				</div>
+				<InlineError title="Couldn't save your changes" error={saveError} />
 				<DialogFooter className="flex gap-2">
 					<DialogClose asChild>
-						<Button type="button" variant="outline">
+						<Button type="button" variant="outline" disabled={isSaving}>
 							Cancel
 						</Button>
 					</DialogClose>
-					<DialogClose asChild>
-						<Button
-							className="flex items-center gap-2"
-							type="button"
-							onClick={() => onUpdate({ ...project, ...values })}
-							disabled={
-								!values.projectName?.length ||
-								!values.clientName?.length ||
-								!values.projectManager?.length ||
-								!values.productOwner?.length ||
-								!values.businessAnalysts?.length
-							}
-						>
-							Update
-						</Button>
-					</DialogClose>
+					<Button
+						className="flex min-w-[7.5rem] items-center gap-2"
+						type="button"
+						onClick={handleSave}
+						aria-busy={isSaving}
+						disabled={
+							isSaving ||
+							!values.projectName?.length ||
+							!values.clientName?.length ||
+							!values.projectManager?.length ||
+							!values.productOwner?.length ||
+							!values.businessAnalysts?.length
+						}
+					>
+						{isSaving ? (
+							<>
+								<Loader2 className="size-4 animate-spin" />
+								Updating...
+							</>
+						) : (
+							"Update"
+						)}
+					</Button>
 				</DialogFooter>
 			</DialogContent>
 		</Dialog>
