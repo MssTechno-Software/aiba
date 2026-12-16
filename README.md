@@ -2,7 +2,7 @@
 
 **Requirements Analysis and Intelligent Specification Engine**
 
-RAISE is an AI-assisted workspace for business analysts. It guides stakeholders through a structured requirements conversation and generates project documentation (BRD, SRD, SRS and 3-point estimates) from the answers.
+RAISE is an AI-assisted workspace for business analysts. It guides stakeholders through a structured requirements conversation and generates project documentation (BRD and SRS, with estimation planned) from the answers.
 
 ## Tech stack
 

@@ -31,7 +31,11 @@ const Input_ = ({
 	onChange,
 	required,
 	disabled,
+	type = "text",
+	min,
 }: {
+	type?: "text" | "date";
+	min?: string;
 	label: string;
 	disabled?: boolean;
 	placeholder: string;
@@ -46,7 +50,9 @@ const Input_ = ({
 				{label} {required && <span className="text-raise-gold">*</span>}
 			</Label>
 			<Input
-				type="text"
+				id={name}
+				type={type}
+				min={min}
 				placeholder={placeholder}
 				value={value}
 				onChange={(e) => onChange({ [name]: e.target.value })}
@@ -67,6 +73,8 @@ export function EditProjectDialog({
 	const [open, setOpen] = useState(false);
 	const [isSaving, setIsSaving] = useState(false);
 	const [saveError, setSaveError] = useState<unknown>(null);
+	const endBeforeStart =
+		!!values.startDate && !!values.endDate && values.endDate < values.startDate;
 
 	const handleOpenChange = (next: boolean) => {
 		// Keep the dialog (and the user's edits) in place while saving.
@@ -166,7 +174,35 @@ export function EditProjectDialog({
 						required
 						disabled={isSaving}
 					/>
+					<Input_
+						label="Start Date"
+						placeholder="Start Date"
+						type="date"
+						value={values.startDate || ""}
+						name="startDate"
+						onChange={(value) => {
+							setValues((prev) => ({ ...prev, ...value }));
+						}}
+						disabled={isSaving}
+					/>
+					<Input_
+						label="End Date"
+						placeholder="End Date"
+						type="date"
+						min={values.startDate}
+						value={values.endDate || ""}
+						name="endDate"
+						onChange={(value) => {
+							setValues((prev) => ({ ...prev, ...value }));
+						}}
+						disabled={isSaving}
+					/>
 				</div>
+				{endBeforeStart && (
+					<p role="alert" className="text-sm text-destructive">
+						The end date can't be earlier than the start date.
+					</p>
+				)}
 				<InlineError title="Couldn't save your changes" error={saveError} />
 				<DialogFooter className="flex gap-2">
 					<DialogClose asChild>
@@ -185,7 +221,8 @@ export function EditProjectDialog({
 							!values.clientName?.length ||
 							!values.projectManager?.length ||
 							!values.productOwner?.length ||
-							!values.businessAnalysts?.length
+							!values.businessAnalysts?.length ||
+							endBeforeStart
 						}
 					>
 						{isSaving ? (

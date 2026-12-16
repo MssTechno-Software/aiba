@@ -8,7 +8,7 @@ type GetChatHistoryRequestType = string | number | undefined;
 // GET /conversation/{id} → { conversation: [{ Q, A }] } (keys camel-cased by the client).
 // The backend records every requirements-intake message here as
 // { Q: "User requirement message", A: <message> }. Projects created before the
-// BRD & SRD workflow may also hold answers from the retired interview.
+// BRD & SRS workflow may also hold answers from the retired interview.
 export type ConversationEntryType = { q: string; a: string };
 
 type GetChatHistoryResponseType = {

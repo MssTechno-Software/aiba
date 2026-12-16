@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import {
+	AlertTriangle,
+	ArrowRight,
 	BotIcon,
 	CheckCircle2,
 	Download,
@@ -14,32 +17,25 @@ import { VoiceInput } from "~/components/ui/voice-input";
 import { InlineError } from "~/components/custom/InlineError";
 import { useToast } from "~/hooks/use-toast";
 import { cn } from "~/lib/utils";
+import { DOCUMENT_TYPES } from "~/lib/document-types";
+import { useDocumentDownload } from "~/components/documents/useDocumentDownload";
 import {
-	downloadDocument,
-	getErrorMessage,
+	brdSrdLinksKey,
+	isInterruptedRequest,
+	recoverInterruptedIntake,
 	requirementsServices,
 	type BrdSrdLinks,
 	type RequirementsIntakeResponse,
 } from "~/services";
 
-type DocKind = "brd" | "srd";
-
-const DOCS: Record<DocKind, { short: string; title: string; description: string }> = {
-	brd: {
-		short: "BRD",
-		title: "Business Requirements Document",
-		description: "Business objectives, stakeholders, business requirements and rules, scope, risks and success metrics.",
-	},
-	srd: {
-		short: "SRD",
-		title: "Software Requirements Document",
-		description: "Functional and non-functional requirements, data requirements, system interfaces and dependencies.",
-	},
-};
+/** The two documents the intake generates (the backend calls the SRS "SRD"). */
+type DocKind = "brd" | "srs";
+const DOCS = { brd: DOCUMENT_TYPES.brd, srs: DOCUMENT_TYPES.srs };
 
 type ThreadItem =
 	| { kind: "user"; text: string; saved?: boolean }
-	| { kind: "reply"; response: RequirementsIntakeResponse };
+	| { kind: "reply"; response: RequirementsIntakeResponse }
+	| { kind: "notice"; tone: "success" | "warning"; text: string };
 
 function Bubble({ isMe, children }: { isMe: boolean; children: React.ReactNode }) {
 	return (
@@ -104,7 +100,7 @@ function Reply({ response }: { response: RequirementsIntakeResponse }) {
 				<div className="flex flex-col gap-2">
 					<p className="flex items-center gap-2 font-semibold text-primary">
 						<CheckCircle2 className="size-4 shrink-0 text-raise-gold" />
-						Requirements complete. BRD and SRD generated.
+						Requirements complete. BRD and SRS generated.
 					</p>
 					{response.summaryOfUnderstanding && <Summary text={response.summaryOfUnderstanding} />}
 				</div>
@@ -135,8 +131,23 @@ function Reply({ response }: { response: RequirementsIntakeResponse }) {
 	);
 }
 
+function Notice({ tone, text }: { tone: "success" | "warning"; text: string }) {
+	return (
+		<Bubble isMe={false}>
+			<p className="flex items-start gap-2">
+				{tone === "success" ? (
+					<CheckCircle2 className="mt-1 size-4 shrink-0 text-raise-gold" />
+				) : (
+					<AlertTriangle className="mt-1 size-4 shrink-0 text-raise-gold" />
+				)}
+				<span>{text}</span>
+			</p>
+		</Bubble>
+	);
+}
+
 type LinksState = {
-	/** null: no BRD/SRD generated yet. */
+	/** null: no BRD/SRS generated yet. */
 	data?: BrdSrdLinks | null;
 	isPending: boolean;
 	isFetching: boolean;
@@ -148,18 +159,31 @@ type BrdSrdPanelProps = {
 	projectId: string;
 	/** Requirement messages already saved for this project (from GET /conversation). */
 	savedMessages: string[];
-	/** Shared project-level BRD/SRD links (GET /documentation/BRD-SRD). */
+	/** Shared project-level BRD/SRS links (GET /documentation/BRD-SRD). */
 	links: LinksState;
+	/**
+	 * True once the project and its saved conversation have loaded. Messages
+	 * can be sent only then, so the first message always goes to a known
+	 * project with its saved context in place.
+	 */
+	ready: boolean;
+	/** Opens the BRD or SRS tab of this project. */
+	onOpenDocument: (kind: DocKind) => void;
 };
 
-export function BrdSrdPanel({ projectId, savedMessages, links }: BrdSrdPanelProps) {
+export function BrdSrdPanel({ projectId, savedMessages, links, ready, onOpenDocument }: BrdSrdPanelProps) {
 	const { toast } = useToast();
+	const queryClient = useQueryClient();
+	const { download, downloading } = useDocumentDownload(projectId);
+	// Set while RAISE checks the backend after an interrupted request.
+	const [recovering, setRecovering] = useState(false);
+	const recoveryAbortRef = useRef<AbortController | null>(null);
+	useEffect(() => () => recoveryAbortRef.current?.abort(), []);
 	const [thread, setThread] = useState<ThreadItem[]>([]);
 	const [text, setText] = useState("");
 	// Mirror of the input for code that runs after an await.
 	const textRef = useRef("");
 	textRef.current = text;
-	const [downloading, setDownloading] = useState<DocKind | null>(null);
 	const [isRecording, setIsRecording] = useState(false);
 	// Bumped after a message is sent so voice input starts a fresh transcript.
 	const [voiceResetKey, setVoiceResetKey] = useState(0);
@@ -221,30 +245,107 @@ export function BrdSrdPanel({ projectId, savedMessages, links }: BrdSrdPanelProp
 
 	const hasLinks = !!links.data?.brdDownloadLink && !!links.data?.srdDownloadLink;
 	const isComplete =
-		hasLinks || thread.some((item) => item.kind === "reply" && item.response.status === "documents_generated");
+		hasLinks ||
+		thread.some(
+			(item) =>
+				(item.kind === "reply" && item.response.status === "documents_generated") ||
+				(item.kind === "notice" && item.tone === "success"),
+		);
+	const busy = isPending || recovering;
+	const canSend = ready && !busy;
+
+	/** Clears the composer after a message the backend has accepted. */
+	const clearSentText = (message: string) => {
+		// Keep anything dictated while the message was sending; voice carries
+		// on recording (it only stops when the user turns it off).
+		const current = textRef.current.trim();
+		const rest = current.startsWith(message) ? current.slice(message.length).trim() : "";
+		setText(rest);
+		voicePrefixRef.current = rest ? `${rest} ` : "";
+		setVoiceResetKey((key) => key + 1);
+	};
+
+	/**
+	 * The request failed in a way where the backend may still have processed it
+	 * (gateway timeout, dropped connection). Ask the backend what happened
+	 * instead of reporting a failure that a page refresh would contradict.
+	 */
+	const recover = async (message: string, savedCountBefore: number) => {
+		const controller = new AbortController();
+		recoveryAbortRef.current = controller;
+		setRecovering(true);
+		try {
+			const result = await recoverInterruptedIntake({
+				projectId,
+				message,
+				savedCountBefore,
+				hadDocumentsBefore: hasLinks,
+				signal: controller.signal,
+			});
+			if (controller.signal.aborted) return;
+
+			if (!result.messageSaved) {
+				// Nothing reached the backend: keep the text so the user can resend.
+				setThread((current) => current.slice(0, -1));
+				return;
+			}
+
+			reset();
+			clearSentText(message);
+			void queryClient.invalidateQueries({ queryKey: ["chat-history", String(projectId)] });
+			setThread((current) => [
+				...current.slice(0, -1),
+				{ kind: "user", text: message, saved: true },
+				result.documentsReady
+					? {
+							kind: "notice",
+							tone: "success",
+							text: "The server took longer than usual to answer, but RAISE finished: your requirements were saved and the BRD and SRS are ready.",
+						}
+					: {
+							kind: "notice",
+							tone: "warning",
+							text: "Your message was saved, but RAISE's reply didn't arrive in time. Send a short follow-up, such as \"Please continue\", to get the next questions.",
+						},
+			]);
+			if (result.documentsReady) {
+				void queryClient
+					.fetchQuery({
+						queryKey: brdSrdLinksKey(projectId),
+						queryFn: () => requirementsServices.fetchBrdSrdLinks(projectId),
+						staleTime: 0,
+					})
+					.catch(() => undefined);
+				void queryClient.invalidateQueries({ queryKey: ["document", String(projectId)] });
+			}
+		} finally {
+			if (recoveryAbortRef.current === controller) recoveryAbortRef.current = null;
+			setRecovering(false);
+		}
+	};
 
 	const handleSend = async (e?: FormEvent) => {
 		e?.preventDefault();
 		const message = text.trim();
-		if (!message || sendingRef.current) return;
+		if (!message || sendingRef.current || !ready || recovering) return;
 
 		sendingRef.current = true;
 		reset();
+		// How often this exact message is already saved, to recognise it later.
+		const savedCountBefore = savedMessages.filter((saved) => saved.trim() === message).length;
 		setThread((current) => [...current, { kind: "user", text: message }]);
 		try {
 			const response = await sendIntake({ projectId, message });
-			// Keep anything dictated while the message was sending; voice carries
-			// on recording (it only stops when the user turns it off).
-			const current = textRef.current.trim();
-			const rest = current.startsWith(message) ? current.slice(message.length).trim() : "";
-			setText(rest);
-			voicePrefixRef.current = rest ? `${rest} ` : "";
-			setVoiceResetKey((key) => key + 1);
+			clearSentText(message);
 			// When the documents were generated, the intake mutation fetches their links once.
 			setThread((current) => [...current, { kind: "reply", response }]);
-		} catch {
-			// Keep what the user typed; the message bubble is removed so they can resend.
-			setThread((current) => current.slice(0, -1));
+		} catch (sendError) {
+			if (isInterruptedRequest(sendError)) {
+				await recover(message, savedCountBefore);
+			} else {
+				// Keep what the user typed; the message bubble is removed so they can resend.
+				setThread((current) => current.slice(0, -1));
+			}
 		} finally {
 			sendingRef.current = false;
 		}
@@ -270,27 +371,6 @@ export function BrdSrdPanel({ projectId, savedMessages, links }: BrdSrdPanelProp
 		toast({ title: "Voice input unavailable", description: message, variant: "destructive" });
 	};
 
-	const handleDownload = async (kind: DocKind) => {
-		const link = kind === "brd" ? links.data?.brdDownloadLink : links.data?.srdDownloadLink;
-		if (!link || downloading) return;
-		setDownloading(kind);
-		try {
-			await downloadDocument(link);
-			toast({
-				title: `${DOCS[kind].short} is downloading`,
-				description: `The ${DOCS[kind].title} for this project is being saved.`,
-			});
-		} catch (downloadError) {
-			toast({
-				title: `Couldn't download the ${DOCS[kind].short}`,
-				description: getErrorMessage(downloadError),
-				variant: "destructive",
-			});
-		} finally {
-			setDownloading(null);
-		}
-	};
-
 	const savedCount = thread.filter((item) => item.kind === "user" && item.saved).length;
 
 	return (
@@ -307,7 +387,7 @@ export function BrdSrdPanel({ projectId, savedMessages, links }: BrdSrdPanelProp
 						</h3>
 						<p className="text-xs leading-5 text-muted-foreground sm:text-sm">
 							One conversation for both documents. RAISE asks clarifying questions until it has
-							enough to write the BRD and SRD.
+							enough to write the BRD and SRS.
 						</p>
 					</div>
 					{isComplete && (
@@ -347,9 +427,21 @@ export function BrdSrdPanel({ projectId, savedMessages, links }: BrdSrdPanelProp
 								<Bubble key={index} isMe>
 									{item.text}
 								</Bubble>
+							) : item.kind === "notice" ? (
+								<Notice key={index} tone={item.tone} text={item.text} />
 							) : (
 								<Reply key={index} response={item.response} />
 							),
+						)}
+						{recovering && (
+							<p
+								role="status"
+								className="mx-auto flex max-w-md items-center gap-2 rounded-2xl border border-raise-border/70 bg-card px-3 py-1.5 text-center text-xs text-muted-foreground shadow-sm"
+							>
+								<Loader2 className="size-3.5 shrink-0 animate-spin text-raise-gold" />
+								The connection timed out while RAISE was working. Checking whether your requirements were
+								processed…
+							</p>
 						)}
 						{isPending && (
 							<p
@@ -364,12 +456,18 @@ export function BrdSrdPanel({ projectId, savedMessages, links }: BrdSrdPanelProp
 				</div>
 
 				<div className="flex flex-col gap-3 border-t bg-card p-3 sm:p-4">
-					{error && (
+					{!ready && (
+						<p role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
+							<Loader2 className="size-3.5 animate-spin text-raise-gold" />
+							Loading the project and its saved requirements…
+						</p>
+					)}
+					{error && !recovering && (
 						<InlineError
 							title="Your requirements weren't sent"
 							error={error}
 							action={
-								<Button size="sm" variant="outline" onClick={() => handleSend()} disabled={isPending || !text.trim()}>
+								<Button size="sm" variant="outline" onClick={() => handleSend()} disabled={!canSend || !text.trim()}>
 									Try again
 								</Button>
 							}
@@ -392,11 +490,13 @@ export function BrdSrdPanel({ projectId, savedMessages, links }: BrdSrdPanelProp
 							onChange={(e) => setText(e.target.value)}
 							onKeyDown={handleKeyDown}
 							rows={2}
-							disabled={isPending}
+							disabled={!canSend}
 							placeholder={
-								isRecording
-									? "Listening… speak your requirements"
-									: "Type or speak your requirements, or answer the questions above..."
+								!ready
+									? "Loading the project…"
+									: isRecording
+										? "Listening… speak your requirements"
+										: "Type or speak your requirements, or answer the questions above..."
 							}
 							className="max-h-40 min-h-[2.75rem] min-w-0 flex-1 resize-y appearance-none bg-transparent px-2 py-1.5 text-base placeholder:text-muted-foreground focus:outline-none disabled:cursor-not-allowed disabled:opacity-60 md:text-sm"
 						/>
@@ -411,13 +511,13 @@ export function BrdSrdPanel({ projectId, savedMessages, links }: BrdSrdPanelProp
 						<Button
 							type="submit"
 							size="sm"
-							disabled={isPending || !text.trim()}
-							aria-busy={isPending}
-							aria-label={isPending ? "Sending" : "Send"}
+							disabled={!canSend || !text.trim()}
+							aria-busy={busy}
+							aria-label={busy ? "Sending" : "Send"}
 							className="shrink-0 px-3 active:scale-[0.97]"
 						>
-							{isPending ? <Loader2 className="size-4 animate-spin" /> : <SendHorizonal className="size-4" />}
-							<span className="hidden sm:inline">{isPending ? "Sending..." : "Send"}</span>
+							{busy ? <Loader2 className="size-4 animate-spin" /> : <SendHorizonal className="size-4" />}
+							<span className="hidden sm:inline">{busy ? "Sending..." : "Send"}</span>
 						</Button>
 					</form>
 				</div>
@@ -430,7 +530,8 @@ export function BrdSrdPanel({ projectId, savedMessages, links }: BrdSrdPanelProp
 						Generated documents
 					</h3>
 					<p className="text-sm text-muted-foreground">
-						Both documents are built together from the same requirements.
+						Both documents are built together from the same requirements. Open one to read, edit and
+						save it.
 					</p>
 				</div>
 
@@ -439,7 +540,7 @@ export function BrdSrdPanel({ projectId, savedMessages, links }: BrdSrdPanelProp
 						<Loader2 className="size-4 animate-spin text-raise-gold" />
 						{links.isPending && !links.isFetching
 							? "Checking for generated documents…"
-							: "Preparing the BRD and SRD documents…"}
+							: "Preparing the BRD and SRS documents…"}
 					</p>
 				) : links.error ? (
 					<InlineError
@@ -455,14 +556,14 @@ export function BrdSrdPanel({ projectId, savedMessages, links }: BrdSrdPanelProp
 					<div className="rounded-xl border border-dashed bg-raise-surface/30 p-6 text-center">
 						<p className="font-display font-semibold">No documents yet</p>
 						<p className="mt-1 text-sm text-muted-foreground">
-							Complete the requirements intake above. RAISE generates the BRD and SRD as soon as it
+							Complete the requirements intake above. RAISE generates the BRD and SRS as soon as it
 							has enough information.
 						</p>
 					</div>
 				) : null}
 
 				<div className="grid gap-4 sm:grid-cols-2">
-					{(["brd", "srd"] as const).map((kind) => (
+					{(["brd", "srs"] as const).map((kind) => (
 						<div
 							key={kind}
 							className={cn(
@@ -481,15 +582,21 @@ export function BrdSrdPanel({ projectId, savedMessages, links }: BrdSrdPanelProp
 									<p className="mt-1 text-sm text-muted-foreground">{DOCS[kind].description}</p>
 								</div>
 							</div>
-							<Button
-								className="self-start"
-								onClick={() => handleDownload(kind)}
-								disabled={!hasLinks || downloading === kind}
-								aria-busy={downloading === kind}
-							>
-								{downloading === kind ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />}
-								{downloading === kind ? "Downloading..." : `Download ${DOCS[kind].short}`}
-							</Button>
+							<div className="flex flex-wrap gap-2">
+								<Button onClick={() => onOpenDocument(kind)} disabled={!hasLinks}>
+									Open {DOCS[kind].short}
+									<ArrowRight className="size-4" />
+								</Button>
+								<Button
+									variant="outline"
+									onClick={() => download(kind)}
+									disabled={!hasLinks || !!downloading}
+									aria-busy={downloading === kind}
+								>
+									{downloading === kind ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />}
+									{downloading === kind ? "Downloading..." : "Download"}
+								</Button>
+							</div>
 						</div>
 					))}
 				</div>

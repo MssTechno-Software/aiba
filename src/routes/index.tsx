@@ -14,6 +14,7 @@ const DashboardLayout = lazy(() => import("~/layouts/Dashboard"));
 const Home = lazy(() => import("~/app/home"));
 const SignIn = lazy(() => import("~/app/sign-in"));
 const Project = lazy(() => import("~/app/project"));
+const DocumentEditor = lazy(() => import("~/app/document-editor"));
 
 const Router = () => {
 	return (
@@ -26,6 +27,10 @@ const Router = () => {
 								<Route element={<DashboardLayout />}>
 									<Route path="/" element={<Home />} />
 									<Route path="/project/:id" element={<Project />} />
+									<Route
+										path="/project/:id/documents/:docType/edit"
+										element={<DocumentEditor />}
+									/>
 								</Route>
 							</Route>
 

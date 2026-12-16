@@ -8,12 +8,22 @@ export {
 	getErrorStatus,
 	GENERIC_ERROR_MESSAGE,
 } from "./errors";
-export { downloadDocument } from "./documents";
+export {
+	downloadDocument,
+	fetchDocumentFile,
+	fileNameFromLink,
+	documentsServices,
+	editableDocumentKey,
+	type EditableDocument,
+} from "./documents";
 export {
 	requirementsServices,
 	getBrdSrdLinks,
 	brdSrdLinksKey,
 	INTAKE_MESSAGE_LABEL,
+	isInterruptedRequest,
+	recoverInterruptedIntake,
+	countSavedMessage,
 	type RequirementsIntakeResponse,
 	type BrdSrdLinks,
 } from "./requirements";

@@ -71,14 +71,15 @@ const KNOWN_BACKEND_MESSAGES: {
 			"This project could not be found. It may have been deleted. Return to Requirements and choose another project.",
 	},
 	{
-		pattern: /(brd|srd) not found/i,
+		// The backend calls the SRS "SRD" internally.
+		pattern: /(brd|srd|srs) not found/i,
 		message: () =>
-			"The BRD and SRD haven't been generated for this project yet. Open the project's BRD & SRD tab and complete the requirements intake first.",
+			"The BRD and SRS haven't been generated for this project yet. Open the project's Requirements tab and complete the requirements intake first.",
 	},
 	{
 		pattern: /analysis or document generation failed|failed to parse the stored document|create the word file/i,
 		message: () =>
-			"RAISE couldn't prepare the BRD and SRD this time. Please try again in a moment.",
+			"RAISE couldn't prepare the BRD and SRS this time. Please try again in a moment.",
 	},
 	{
 		pattern: /user stories not found/i,
@@ -92,7 +93,7 @@ const KNOWN_BACKEND_MESSAGES: {
 	{
 		pattern: /missing conversation/i,
 		message: () =>
-			"There are no saved requirements for this project yet. Complete the requirements intake in the BRD & SRD tab first.",
+			"There are no saved requirements for this project yet. Complete the requirements intake in the Requirements tab first.",
 	},
 	{
 		pattern: /'([\w ]+)' is a required property/i,

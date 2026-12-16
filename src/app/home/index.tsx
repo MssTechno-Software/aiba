@@ -4,18 +4,20 @@ import { Card, CardContent } from "~/components/ui/card";
 import { CreateProjectDialog } from "~/components/custom/CreateProjectModal";
 import { useNavigate } from "react-router";
 import { useAuth } from "~/context";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useToast } from "~/hooks/use-toast";
 import {
 	brdSrdLinksKey,
 	downloadDocument,
+	fileNameFromLink,
 	getBrdSrdLinks,
 	getErrorMessage,
 	type BrdSrdLinks,
 } from "~/services";
 import { InlineError } from "~/components/custom/InlineError";
 import { Button } from "~/components/ui/button";
+import { DOCUMENT_TYPES, downloadFileName } from "~/lib/document-types";
 
 const Home = () => {
 	const { toast } = useToast();
@@ -30,8 +32,8 @@ const Home = () => {
 		refetch: refetchProjects,
 	} = projectsServices.useGetProjects();
 
-	// Which document the toolbar indicator is preparing (BRD / SRD download).
-	const [preparingDoc, setPreparingDoc] = useState<"BRD" | "SRD" | null>(null);
+	// Which document the toolbar indicator is preparing (BRD / SRS download).
+	const [preparingDoc, setPreparingDoc] = useState<"BRD" | "SRS" | null>(null);
 
 	const {
 		data: newProject,
@@ -72,30 +74,34 @@ const Home = () => {
 		deleteProject(project);
 	};
 
-	// Only BRD and SRD are downloadable from here; the other menu items are disabled.
+	// Only BRD and SRS are downloadable from here; the other menu items are disabled
+	// (the RAISE server has no estimation documents yet).
 	const handleDownload = async (
 		project: ProjectType,
-		type: "all" | "brd" | "srd" | "estimate",
+		type: "all" | "brd" | "srs" | "estimate",
 	) => {
-		if (type === "brd" || type === "srd") await downloadBrdOrSrd(project, type);
+		if (type === "brd" || type === "srs") await downloadBrdOrSrs(project, type);
 	};
 
-	// BRD / SRD come from the requirements intake (project page → BRD tab).
-	// GET /documentation/BRD-SRD returns both links; 404 until they were generated.
-	const downloadBrdOrSrd = async (project: ProjectType, type: "brd" | "srd") => {
-		const name = type === "brd" ? "BRD" : "SRD";
+	// BRD / SRS come from the requirements intake (project page → Requirements tab).
+	// GET /documentation/BRD-SRD rebuilds both Word files from the latest saved
+	// (and possibly edited) content and returns their links; 404 until generated.
+	// The backend calls the SRS "SRD": its link is `srdDownloadLink`.
+	const downloadBrdOrSrs = async (project: ProjectType, type: "brd" | "srs") => {
+		const name = DOCUMENT_TYPES[type].short as "BRD" | "SRS";
 		if (preparingDoc) return;
 		setPreparingDoc(name);
 		try {
 			// Reuse links the app already has for this project (shared with the
-			// project page); otherwise ask the backend and keep the answer.
+			// project page and updated after every save); otherwise ask the backend.
 			const key = brdSrdLinksKey(project.projectID);
 			let links = queryClient.getQueryData<BrdSrdLinks | null>(key);
 			if (!links) {
 				links = await getBrdSrdLinks(project.projectID);
 				queryClient.setQueryData(key, links);
 			}
-			await downloadDocument(type === "brd" ? links.brdDownloadLink : links.srdDownloadLink);
+			const link = type === "brd" ? links.brdDownloadLink : links.srdDownloadLink;
+			await downloadDocument(link, downloadFileName(type, fileNameFromLink(link)));
 			toast({
 				title: "Success",
 				description: `${name} document for "${project.projectName}" is downloading`,
@@ -111,8 +117,14 @@ const Home = () => {
 		}
 	};
 
-		const handleCreate = (project: ProjectType) => {
-		createProject({ ...project, createdBy: user?.email ?? "" });
+	// The project as submitted, used for the project page after navigation.
+	const createdProjectRef = useRef<ProjectType | null>(null);
+
+	const handleCreate = (project: ProjectType) => {
+		const payload = { ...project, createdBy: user?.email ?? "" };
+		createdProjectRef.current = payload;
+		// Errors are shown by the effect below (from the mutation state).
+		createProject(payload).catch(() => undefined);
 	};
 
 	useEffect(() => {
@@ -164,9 +176,12 @@ const Home = () => {
 				description: "Project created successfully",
 			});
 
-			const project = projects?.find(
-				(p) => p.projectID === newProject.projectID,
-			);
+			// Hand the project page the project exactly as it was saved, so it is
+			// complete on arrival (the list in this render does not contain it yet).
+			const project: ProjectType = {
+				...createdProjectRef.current,
+				projectID: newProject.projectID,
+			} as ProjectType;
 
 			navigate(`/project/${newProject.projectID}`, {
 				state: {

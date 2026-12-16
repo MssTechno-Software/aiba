@@ -1,4 +1,5 @@
 "use client";
+import { compareDates, formatDate } from "~/lib/dates";
 
 import * as React from "react";
 import {
@@ -60,7 +61,7 @@ type HandlersType = {
 		onDelete?: (project: ProjectType) => void;
 		onDownload?: (
 			project: ProjectType,
-			type: "all" | "brd" | "srd" | "estimate",
+			type: "all" | "brd" | "srs" | "estimate",
 		) => void;
 	};
 };
@@ -143,6 +144,8 @@ export const columns: ColumnDef<ProjectType & HandlersType>[] = [
 	},
 	{
 		accessorKey: "startDate",
+		sortingFn: (a, b) =>
+			compareDates(a.getValue<string | null>("startDate"), b.getValue<string | null>("startDate")),
 		header: ({ column }) => {
 			return (
 				<Button
@@ -157,14 +160,10 @@ export const columns: ColumnDef<ProjectType & HandlersType>[] = [
 		},
 		cell: ({ row }) => {
 			const { _handlers, ...project } = row.original;
-			// The backend sends no creation date; StartDate is optional. A missing or
-			// unreadable date is shown as a dash, never replaced with today's date.
-			const startDate = row.getValue("startDate") as string | null | undefined;
-			const date = startDate ? new Date(startDate) : null;
-			const formatted =
-				date && !Number.isNaN(date.getTime())
-					? new Intl.DateTimeFormat("en-US", { dateStyle: "medium" }).format(date)
-					: "—";
+			// The backend has no separate creation date: StartDate is the project's
+			// date, set when it is created. Projects created before the form sent it
+			// have none; a missing date is shown as a dash, never as today's date.
+			const formatted = formatDate(row.getValue("startDate") as string | null | undefined);
 
 			return (
 				<p
@@ -209,11 +208,11 @@ export const columns: ColumnDef<ProjectType & HandlersType>[] = [
 					<DropdownMenuItem
 						onClick={() => {
 							const { _handlers, ...project } = row.original;
-							row.original._handlers?.onDownload?.(project, "srd");
+							row.original._handlers?.onDownload?.(project, "srs");
 						}}
 						className="cursor-pointer"
 					>
-						SRD
+						SRS
 					</DropdownMenuItem>
 					<DropdownMenuItem
 						onClick={() => {
@@ -221,8 +220,9 @@ export const columns: ColumnDef<ProjectType & HandlersType>[] = [
 							row.original._handlers?.onDownload?.(project, "estimate");
 						}}
 						disabled
+						title="Estimation isn't available on the RAISE server yet"
 					>
-						3 Points Estimate
+						Estimation
 					</DropdownMenuItem>
 				</DropdownMenuContent>
 			</DropdownMenu>
@@ -272,7 +272,7 @@ type DataTableProps = {
 	onDelete?: (project: ProjectType) => void;
 	onDownload?: (
 		project: ProjectType,
-		type: "all" | "brd" | "srd" | "estimate",
+		type: "all" | "brd" | "srs" | "estimate",
 	) => void;
 	onCellClick?: (project: ProjectType) => void;
 };

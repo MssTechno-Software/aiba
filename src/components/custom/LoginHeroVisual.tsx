@@ -22,7 +22,7 @@ const DOC_X = 322;
 const DOC_H = 50;
 
 const documents = [
-	{ label: "SRD", hint: "Software requirements", icon: FileText, top: 22 },
+	{ label: "SRS", hint: "Software requirements", icon: FileText, top: 22 },
 	{ label: "BRD", hint: "Business requirements", icon: Briefcase, top: 90 },
 	{ label: "User Stories", hint: "Epics & criteria", icon: BookOpenText, top: 158 },
 	{ label: "Estimates", hint: "Three-point", icon: Calculator, top: 226 },

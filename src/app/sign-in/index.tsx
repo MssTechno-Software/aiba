@@ -45,7 +45,7 @@ export default function Page() {
 						</h1>
 						<p className="mt-6 max-w-[26rem] border-l border-raise-gold/60 pl-5 text-[15px] leading-7 text-raise-ivory/75">
 							Capture requirements through guided AI dialogue and generate BRD,
-							SRD and estimates with confidence.
+							SRS and estimates with confidence.
 						</p>
 					</div>
 				</div>

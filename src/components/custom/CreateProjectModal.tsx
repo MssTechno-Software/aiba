@@ -13,6 +13,7 @@ import { ProjectType } from "~/services";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { useState } from "react";
+import { todayIsoDate } from "~/lib/dates";
 import { Plus } from "lucide-react";
 
 type CreateProjectDialogProps = {
@@ -26,7 +27,11 @@ const Input_ = ({
 	name,
 	onChange,
 	required,
+	type = "text",
+	min,
 }: {
+	type?: "text" | "date";
+	min?: string;
 	label: string;
 	placeholder: string;
 	name: string;
@@ -40,7 +45,9 @@ const Input_ = ({
 				{label} {required && <span className="text-raise-gold">*</span>}
 			</Label>
 			<Input
-				type="text"
+				id={name}
+				type={type}
+				min={min}
 				placeholder={placeholder}
 				value={value}
 				onChange={(e) => onChange({ [name]: e.target.value })}
@@ -51,11 +58,22 @@ const Input_ = ({
 	);
 };
 
+// A new project starts today unless the user picks another start date. The
+// date is sent to the backend (StartDate), which stores and returns it.
+const initialValues = () => ({ startDate: todayIsoDate() }) as ProjectType;
+
 export function CreateProjectDialog({ onCreate }: CreateProjectDialogProps) {
-	const [values, setValues] = useState<ProjectType>({} as ProjectType);
+	const [values, setValues] = useState<ProjectType>(initialValues);
+	const endBeforeStart =
+		!!values.startDate && !!values.endDate && values.endDate < values.startDate;
 
 	return (
-		<Dialog>
+		<Dialog
+			onOpenChange={(open) => {
+				// Start every new project from a clean form.
+				if (open) setValues(initialValues());
+			}}
+		>
 			<DialogTrigger asChild>
 				<Button>
 					<Plus className="size-4" />
@@ -120,7 +138,34 @@ export function CreateProjectDialog({ onCreate }: CreateProjectDialogProps) {
 						}}
 						required
 					/>
+					<Input_
+						label="Start Date"
+						placeholder="Start Date"
+						type="date"
+						value={values?.startDate || ""}
+						name="startDate"
+						onChange={(value) => {
+							setValues((prev) => ({ ...prev, ...value }));
+						}}
+						required
+					/>
+					<Input_
+						label="End Date"
+						placeholder="End Date"
+						type="date"
+						min={values?.startDate}
+						value={values?.endDate || ""}
+						name="endDate"
+						onChange={(value) => {
+							setValues((prev) => ({ ...prev, ...value }));
+						}}
+					/>
 				</div>
+				{endBeforeStart && (
+					<p role="alert" className="text-sm text-destructive">
+						The end date can't be earlier than the start date.
+					</p>
+				)}
 				<DialogFooter className="flex gap-2">
 					<DialogClose asChild>
 						<Button type="button" variant="outline">
@@ -137,7 +182,9 @@ export function CreateProjectDialog({ onCreate }: CreateProjectDialogProps) {
 								!values?.clientName?.length ||
 								!values?.projectManager?.length ||
 								!values?.productOwner?.length ||
-								!values?.businessAnalysts?.length
+								!values?.businessAnalysts?.length ||
+								!values?.startDate ||
+								endBeforeStart
 							}
 						>
 							<svg

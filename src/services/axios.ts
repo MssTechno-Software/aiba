@@ -7,6 +7,17 @@ import {
 } from "./errors";
 import { ENV } from "~/config";
 
+declare module "axios" {
+	interface AxiosRequestConfig {
+		/**
+		 * Send and receive the body exactly as-is, without the PascalCase /
+		 * camelCase key conversion. Needed for free-form documents (BRD, SRS)
+		 * whose keys are section titles such as "Business Objectives".
+		 */
+		preserveKeys?: boolean;
+	}
+}
+
 const toCamelCase = (str: string) => {
 	const snakeCaseConverted = str.replace(/_([a-z])/g, (_, p1) =>
 		p1.toUpperCase(),
@@ -81,12 +92,12 @@ apiClient.interceptors.request.use((config) => {
 	}
 
 	// Transform request data if it exists
-	if (config.data && !(config.data instanceof FormData)) {
+	if (config.data && !(config.data instanceof FormData) && !config.preserveKeys) {
 		config.data = transformKeysToPascal(config.data);
 	}
 
 	// Transform query params if they exist
-	if (config.params) {
+	if (config.params && !config.preserveKeys) {
 		config.params = transformKeysToPascal(config.params);
 	}
 
@@ -128,7 +139,7 @@ apiClient.interceptors.response.use(
 			return Promise.reject(error);
 		}
 
-		return transformKeys(data);
+		return response.config.preserveKeys ? data : transformKeys(data);
 	},
 	(error: AxiosError | ApiError) => {
 		if (error instanceof ApiError) return Promise.reject(error);
