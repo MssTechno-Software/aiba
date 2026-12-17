@@ -9,6 +9,7 @@ import {
 	brdSrdLinksKey,
 	fetchDocumentFile,
 	getBrdSrdLinks,
+	documentLink,
 	requirementsServices,
 	type BrdSrdLinks,
 } from "~/services";
@@ -18,6 +19,8 @@ type LoadOptions = {
 	project: ProjectFields;
 	/** A link the backend just returned (PUT); otherwise the cached or a fresh link is used. */
 	link?: string;
+	/** Ask the backend for the links again instead of reusing the cached answer (Retry). */
+	refresh?: boolean;
 };
 
 export type WordFileState =
@@ -31,7 +34,7 @@ export type WordFileState =
  *
  * Uses the download link the app already holds. If that file does not show
  * the saved content (e.g. it was built before the last save), the backend is
- * asked once to rebuild the files (GET /documentation/BRD-SRD) and the new
+ * asked once to rebuild the files (GET /documentation/BRD-SRC) and the new
  * file is used.
  */
 export function useWordFile(projectId: string, docKey: DocKey) {
@@ -49,16 +52,16 @@ export function useWordFile(projectId: string, docKey: DocKey) {
 	);
 
 	const load = useCallback(
-		async ({ content, project, link }: LoadOptions): Promise<BoundDocument> => {
+		async ({ content, project, link, refresh }: LoadOptions): Promise<BoundDocument> => {
 			const id = ++request.current;
 			setState((s) => (s.status === "ready" ? s : { status: "loading" }));
 			const key = brdSrdLinksKey(projectId);
-			const linkOf = (links: BrdSrdLinks) => (docKey === "brd" ? links.brdDownloadLink : links.srdDownloadLink);
+			const linkOf = (links: BrdSrdLinks | null) => documentLink(links, docKey === "brd" ? "brd" : "srs");
 
 			const attempt = async (rebuild: boolean): Promise<BoundDocument> => {
 				let fileLink = rebuild ? undefined : link;
 				if (!fileLink) {
-					let links: BrdSrdLinks;
+					let links: BrdSrdLinks | null;
 					if (rebuild) {
 						links = await getBrdSrdLinks(projectId);
 						queryClient.setQueryData(key, links);
@@ -69,11 +72,11 @@ export function useWordFile(projectId: string, docKey: DocKey) {
 						const shared = await queryClient.fetchQuery({
 							queryKey: key,
 							queryFn: () => requirementsServices.fetchBrdSrdLinks(projectId),
-							staleTime: Infinity,
+							staleTime: refresh ? 0 : Infinity,
 							retry: false,
 						});
-						// Null: the backend answered 404, so there is no Word file yet.
-						if (!shared) throw new Error("The Word file for this document hasn't been generated yet.");
+						// Null: the backend answered 404 (it gives no links unless both the BRD
+						// and the SRC exist). documentLink() turns that into a clear error.
 						links = shared;
 					}
 					fileLink = linkOf(links);

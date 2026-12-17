@@ -28,7 +28,7 @@ import {
 	type RequirementsIntakeResponse,
 } from "~/services";
 
-/** The two documents the intake generates (the backend calls the SRS "SRD"). */
+/** The two documents the intake generates (the backend calls the SRS "SRC"). */
 type DocKind = "brd" | "srs";
 const DOCS = { brd: DOCUMENT_TYPES.brd, srs: DOCUMENT_TYPES.srs };
 
@@ -159,7 +159,7 @@ type BrdSrdPanelProps = {
 	projectId: string;
 	/** Requirement messages already saved for this project (from GET /conversation). */
 	savedMessages: string[];
-	/** Shared project-level BRD/SRS links (GET /documentation/BRD-SRD). */
+	/** Shared project-level BRD/SRS links (GET /documentation/BRD-SRC). */
 	links: LinksState;
 	/**
 	 * True once the project and its saved conversation have loaded. Messages
@@ -243,7 +243,7 @@ export function BrdSrdPanel({ projectId, savedMessages, links, ready, onOpenDocu
 		autoScrollingRef.current = false;
 	};
 
-	const hasLinks = !!links.data?.brdDownloadLink && !!links.data?.srdDownloadLink;
+	const hasLinks = !!links.data?.brdDownloadLink && !!links.data?.srcDownloadLink;
 	const isComplete =
 		hasLinks ||
 		thread.some(

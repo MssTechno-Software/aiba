@@ -1,4 +1,3 @@
-import { useMemo } from "react";
 import { useNavigate } from "react-router";
 import {
 	Calculator,
@@ -15,11 +14,8 @@ import {
 import { Button } from "~/components/ui/button";
 import { Skeleton } from "~/components/ui/skeleton";
 import { InlineError } from "~/components/custom/InlineError";
-import { DocumentContentView } from "./DocumentContentView";
-import { DocumentOutline } from "./DocumentOutline";
 import { useDocumentDownload } from "./useDocumentDownload";
 import { WordPreview } from "./word/WordPreview";
-import { buildOutline } from "~/lib/document-content";
 import { DOCUMENT_TYPES, type DocKey } from "~/lib/document-types";
 import { useHasDraft } from "~/lib/document-drafts";
 import { formatDate } from "~/lib/dates";
@@ -66,12 +62,6 @@ function GeneratedDocumentPanel({ projectId, projectName, docKey, active, onGoTo
 		projectId,
 		docKey,
 		active,
-	);
-
-	const idPrefix = `view-${docKey}`;
-	const outline = useMemo(
-		() => (document ? buildOutline(document.content, idPrefix) : []),
-		[document, idPrefix],
 	);
 
 	if (error && !document) {
@@ -150,29 +140,25 @@ function GeneratedDocumentPanel({ projectId, projectName, docKey, active, onGoTo
 				</div>
 			</div>
 
-			{/* The Word file, page by page, as in the editor. The plain view is the fallback. */}
+			{/* The generated Word file, page by page, exactly as downloaded and as in the editor. */}
 			<WordPreview
 				projectId={projectId}
 				project={project}
 				docKey={docKey}
 				document={document}
-				fallback={
-					<div className="grid gap-6 xl:grid-cols-[14rem_minmax(0,1fr)]">
-						<aside className="hidden xl:block">
-							<DocumentOutline items={outline} className="sticky top-6 max-h-[calc(100vh-3rem)] overflow-y-auto raise-scroll" />
-						</aside>
-						<article
-							aria-label={document.documentTitle}
-							className="min-w-0 rounded-xl border border-raise-border/80 bg-card px-5 py-8 shadow-soft sm:px-10 sm:py-10"
-						>
-							<header className="mb-10 border-b border-raise-border/70 pb-6">
-								<p className="text-xs font-semibold uppercase tracking-[0.2em] text-raise-gold">{info.title}</p>
-								<h1 className="mt-2 text-2xl font-semibold leading-tight sm:text-3xl">{document.documentTitle}</h1>
-							</header>
-							<DocumentContentView content={document.content} idPrefix={idPrefix} />
-						</article>
-					</div>
-				}
+				fallback={(wordError, retry) => (
+					<InlineError
+						title={`Couldn't open the ${info.short} Word file`}
+						error={wordError}
+						dismissible={false}
+						action={
+							<Button size="sm" variant="outline" onClick={retry}>
+								<RefreshCw />
+								Retry
+							</Button>
+						}
+					/>
+				)}
 			/>
 		</div>
 	);

@@ -9,19 +9,20 @@ import {
 	reportApiError,
 	requireFields,
 } from "./errors";
+import { DOCUMENT_TYPES } from "~/lib/document-types";
 
 /*
  * BRD / SRS requirements intake (backend `documents` module).
  *
  * The UI calls the second document the SRS. The backend's internal name for it
- * is still "SRD" (the `srd` field and `srd_download_link`); see
+ * is "SRC" (the `src` field and `src_download_link`); see
  * ~/lib/document-types for the mapping.
  *
  * POST /requirements-intake/{project_id}  body { message }  (lower-case key)
  *   → status "need_more_info":      clarifying_questions, missing_areas, summary_of_understanding
- *   → status "documents_generated": brd, srd (structured documents), summary_of_understanding
- * GET  /documentation/BRD-SRD/{project_id}
- *   → brd_download_link, srd_download_link   (404 until a BRD has been generated)
+ *   → status "documents_generated": brd, src (structured documents), summary_of_understanding
+ * GET  /documentation/BRD-SRC/{project_id}
+ *   → brd_download_link, src_download_link   (404 until both documents exist)
  *
  * The backend combines every message with the project's saved conversation
  * (older projects may also hold retired interview answers), and records each message in the saved conversation as
@@ -46,12 +47,17 @@ export type RequirementsIntakeResponse =
 			message?: string;
 			summaryOfUnderstanding?: string;
 			brd: Record<string, unknown>;
-			srd: Record<string, unknown>;
+			src: Record<string, unknown>;
 	  };
 
+/**
+ * Word file links. The backend currently answers 404 unless both documents
+ * exist, but a response carrying only one link is accepted, so the available
+ * document still opens. Use documentLink() to read a link.
+ */
 export type BrdSrdLinks = {
-	brdDownloadLink: string;
-	srdDownloadLink: string;
+	brdDownloadLink?: string;
+	srcDownloadLink?: string;
 	message?: string;
 };
 
@@ -68,7 +74,7 @@ function validateIntake(res: unknown): RequirementsIntakeResponse {
 	if (data.status === "need_more_info" && Array.isArray(data.clarifyingQuestions)) {
 		return data as RequirementsIntakeResponse;
 	}
-	if (data.status === "documents_generated" && isObject(data.brd) && isObject(data.srd)) {
+	if (data.status === "documents_generated" && isObject(data.brd) && isObject(data.src)) {
 		return data as RequirementsIntakeResponse;
 	}
 
@@ -76,7 +82,7 @@ function validateIntake(res: unknown): RequirementsIntakeResponse {
 		undefined,
 		200,
 		JSON.stringify(data).slice(0, 300),
-		`${ENDPOINT}: unexpected status or missing clarifying_questions / brd / srd`,
+		`${ENDPOINT}: unexpected status or missing clarifying_questions / brd / src`,
 	);
 	reportApiError(error);
 	throw error;
@@ -129,15 +135,62 @@ const useRequirementsIntake = () => {
 	});
 };
 
-/** Builds both Word documents on the server and returns their links. */
+const LINKS_ENDPOINT = "GET /documentation/BRD-SRC";
+
+const nonEmpty = (value: unknown) =>
+	typeof value === "string" && value.trim() ? value : undefined;
+
+/** Builds the Word documents on the server and returns their links (at least one). */
 export const getBrdSrdLinks = (projectId: string | number) =>
 	(
-		apiClient.get(`/documentation/BRD-SRD/${projectId}`, {
+		apiClient.get(`/documentation/BRD-SRC/${projectId}`, {
 			timeout: LINKS_TIMEOUT_MS,
 		}) as Promise<BrdSrdLinks>
-	).then((res) =>
-		requireFields(res, ["brdDownloadLink", "srdDownloadLink"], "GET /documentation/BRD-SRD"),
+	).then((res) => {
+		const links: BrdSrdLinks = {
+			...res,
+			brdDownloadLink: nonEmpty(res?.brdDownloadLink),
+			srcDownloadLink: nonEmpty(res?.srcDownloadLink),
+		};
+		if (!links.brdDownloadLink && !links.srcDownloadLink) {
+			const error = invalidResponseError(
+				undefined,
+				200,
+				JSON.stringify(res ?? null).slice(0, 300),
+				`${LINKS_ENDPOINT}: neither brd_download_link nor src_download_link`,
+			);
+			reportApiError(error);
+			throw error;
+		}
+		return links;
+	});
+
+/**
+ * The Word file link of one document. Throws a user-safe error when the
+ * backend did not provide it, so View, Edit and Download say so plainly.
+ */
+export function documentLink(
+	links: BrdSrdLinks | null | undefined,
+	docKey: "brd" | "srs",
+): string {
+	const link = docKey === "brd" ? links?.brdDownloadLink : links?.srcDownloadLink;
+	if (link) return link;
+	const short = DOCUMENT_TYPES[docKey].short;
+	const error = new ApiError(
+		`The ${short} Word file isn't available from the RAISE server, so it can't be opened. Please try again later. If the problem continues, contact your administrator.`,
+		"invalid-response",
+		{
+			method: "GET",
+			endpoint: LINKS_ENDPOINT,
+			backendMessage: links
+				? `No ${docKey === "brd" ? "brd" : "src"}_download_link in the response`
+				: "The backend answered 404: it returns the links only when both the BRD and the SRC exist",
+			timestamp: new Date().toISOString(),
+		},
 	);
+	reportApiError(error);
+	throw error;
+}
 
 /**
  * Links, or null while no BRD/SRS has been generated (the backend answers 404).
@@ -214,7 +267,7 @@ const fetchConversation = (projectId: string | number) =>
 		}>
 	).then((res) => (Array.isArray(res?.conversation) ? res.conversation : []));
 
-const documentExists = (projectId: string | number, backendType: "BRD" | "SRD") =>
+const documentExists = (projectId: string | number, backendType: "BRD" | "SRC") =>
 	apiClient.get(`/documentation/edit/${backendType}/${projectId}`, { preserveKeys: true }).then(
 		() => true,
 		(error) => {
@@ -223,9 +276,13 @@ const documentExists = (projectId: string | number, backendType: "BRD" | "SRD") 
 		},
 	);
 
-/** The backend writes the BRD first and the SRS (internally "SRD") a few seconds later. */
+/**
+ * The backend writes the BRD first and the SRS (internally "SRC") a few
+ * seconds later, so the SRS is checked first: while it is missing, each poll
+ * costs one request instead of two.
+ */
 const bothDocumentsExist = async (projectId: string | number) =>
-	(await documentExists(projectId, "BRD")) && (await documentExists(projectId, "SRD"));
+	(await documentExists(projectId, "SRC")) && (await documentExists(projectId, "BRD"));
 
 /** Waits between two status checks; ends early when the panel unmounts. */
 const pause = (ms: number, signal?: AbortSignal) =>

@@ -165,10 +165,10 @@ function WordEditorLoader({ projectId, project, docKey, document }: LoaderProps)
 	const [session, setSession] = useState<Session | null>(null);
 	const started = useRef(false);
 
-	const start = useCallback(() => {
+	const start = useCallback((refresh = false) => {
 		const printed = projectFieldsOf(project);
 		word
-			.load({ content: document.content, project: printed })
+			.load({ content: document.content, project: printed, refresh })
 			.then((bound) => {
 				const content = orderContent(document.content, bound.order);
 				const baseline: WordEditorState = { content, renames: {}, project: printed, added: [] };
@@ -204,7 +204,7 @@ function WordEditorLoader({ projectId, project, docKey, document }: LoaderProps)
 						title={`Couldn't open the ${DOCUMENT_TYPES[docKey].short} Word file`}
 						error={word.error}
 						action={
-							<Button size="sm" variant="outline" onClick={start}>
+							<Button size="sm" variant="outline" onClick={() => start(true)}>
 								Retry
 							</Button>
 						}

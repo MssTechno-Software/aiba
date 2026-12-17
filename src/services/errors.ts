@@ -71,8 +71,8 @@ const KNOWN_BACKEND_MESSAGES: {
 			"This project could not be found. It may have been deleted. Return to Requirements and choose another project.",
 	},
 	{
-		// The backend calls the SRS "SRD" internally.
-		pattern: /(brd|srd|srs) not found/i,
+		// The backend calls the SRS "SRC" internally (formerly "SRD").
+		pattern: /(brd|src|srd|srs) not found/i,
 		message: () =>
 			"The BRD and SRS haven't been generated for this project yet. Open the project's Requirements tab and complete the requirements intake first.",
 	},

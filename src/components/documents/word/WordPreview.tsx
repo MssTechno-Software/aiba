@@ -15,8 +15,8 @@ type WordPreviewProps = {
 	project?: ProjectType;
 	docKey: DocKey;
 	document: EditableDocument;
-	/** Shown instead when the Word file can't be opened. */
-	fallback: React.ReactNode;
+	/** Shown instead when the Word file can't be opened; `retry` asks the backend again. */
+	fallback: (error: unknown, retry: () => void) => React.ReactNode;
 };
 
 const noChange = () => undefined;
@@ -59,7 +59,12 @@ export function WordPreview({ projectId, project, docKey, document, fallback }: 
 		}));
 	}, [state, word.bound]);
 
-	if (word.status === "error") return <>{fallback}</>;
+	if (word.status === "error") {
+		const retry = () => {
+			load({ content: document.content, project: printed, refresh: true }).catch(() => undefined);
+		};
+		return <>{fallback(word.error, retry)}</>;
+	}
 
 	if (!word.bound || !state) {
 		return (

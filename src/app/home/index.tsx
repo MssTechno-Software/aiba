@@ -12,6 +12,7 @@ import {
 	downloadDocument,
 	fileNameFromLink,
 	getBrdSrdLinks,
+	documentLink,
 	getErrorMessage,
 	type BrdSrdLinks,
 } from "~/services";
@@ -84,9 +85,9 @@ const Home = () => {
 	};
 
 	// BRD / SRS come from the requirements intake (project page → Requirements tab).
-	// GET /documentation/BRD-SRD rebuilds both Word files from the latest saved
+	// GET /documentation/BRD-SRC rebuilds both Word files from the latest saved
 	// (and possibly edited) content and returns their links; 404 until generated.
-	// The backend calls the SRS "SRD": its link is `srdDownloadLink`.
+	// The backend calls the SRS "SRC": its link is `srcDownloadLink`.
 	const downloadBrdOrSrs = async (project: ProjectType, type: "brd" | "srs") => {
 		const name = DOCUMENT_TYPES[type].short as "BRD" | "SRS";
 		if (preparingDoc) return;
@@ -100,7 +101,7 @@ const Home = () => {
 				links = await getBrdSrdLinks(project.projectID);
 				queryClient.setQueryData(key, links);
 			}
-			const link = type === "brd" ? links.brdDownloadLink : links.srdDownloadLink;
+			const link = documentLink(links, type);
 			await downloadDocument(link, downloadFileName(type, fileNameFromLink(link)));
 			toast({
 				title: "Success",

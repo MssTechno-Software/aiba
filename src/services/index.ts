@@ -19,6 +19,7 @@ export {
 export {
 	requirementsServices,
 	getBrdSrdLinks,
+	documentLink,
 	brdSrdLinksKey,
 	INTAKE_MESSAGE_LABEL,
 	isInterruptedRequest,

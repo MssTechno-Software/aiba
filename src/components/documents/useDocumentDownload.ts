@@ -8,6 +8,7 @@ import {
 	downloadDocument,
 	fileNameFromLink,
 	getBrdSrdLinks,
+	documentLink,
 	getErrorMessage,
 	type BrdSrdLinks,
 } from "~/services";
@@ -16,7 +17,7 @@ import {
  * Downloads the latest saved Word file of a project's BRD or SRS.
  *
  * Uses the links the app already holds (updated by every save with the link
- * the backend returned), otherwise asks GET /documentation/BRD-SRD, which
+ * the backend returned), otherwise asks GET /documentation/BRD-SRC, which
  * rebuilds both files from the latest saved content.
  */
 export function useDocumentDownload(projectId: string | undefined) {
@@ -35,8 +36,7 @@ export function useDocumentDownload(projectId: string | undefined) {
 				links = await getBrdSrdLinks(projectId);
 				queryClient.setQueryData(key, links);
 			}
-			// The backend calls the SRS "SRD".
-			const link = docKey === "brd" ? links.brdDownloadLink : links.srdDownloadLink;
+			const link = documentLink(links, docKey === "brd" ? "brd" : "srs");
 			await downloadDocument(link, downloadFileName(docKey, fileNameFromLink(link)));
 			toast({
 				title: `${info.short} is downloading`,
