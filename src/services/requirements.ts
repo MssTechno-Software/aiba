@@ -228,8 +228,9 @@ const useBrdSrdLinks = (projectId: string | undefined, enabled = true) =>
 //
 // The backend saves the message to the conversation within seconds, before the
 // analysis finishes, so a saved message alone does not mean the work is done.
-// After an interruption the app checks the backend (the source of truth) every
-// few seconds, for a limited time, until the documents exist.
+// After an interruption the app asks the backend (the source of truth) once
+// what happened: no polling. That one check prevents sending (and paying for)
+// the same message twice when the backend did receive it.
 // ---------------------------------------------------------------------------
 
 /** True for failures where the backend may still have processed the request. */
@@ -240,9 +241,6 @@ export const isInterruptedRequest = (error: unknown) =>
 		error.status === 502 ||
 		error.status === 503 ||
 		error.status === 504);
-
-const RECOVERY_POLL_MS = 15_000;
-const RECOVERY_WINDOW_MS = 4 * 60_000;
 
 export type IntakeRecoveryResult = {
 	/** The backend recorded the message in the project conversation. */
@@ -278,64 +276,40 @@ const documentExists = (projectId: string | number, backendType: "BRD" | "SRC") 
 
 /**
  * The backend writes the BRD first and the SRS (internally "SRC") a few
- * seconds later, so the SRS is checked first: while it is missing, each poll
+ * seconds later, so the SRS is checked first: while it is missing, the check
  * costs one request instead of two.
  */
 const bothDocumentsExist = async (projectId: string | number) =>
 	(await documentExists(projectId, "SRC")) && (await documentExists(projectId, "BRD"));
 
-/** Waits between two status checks; ends early when the panel unmounts. */
-const pause = (ms: number, signal?: AbortSignal) =>
-	new Promise<void>((resolve) => {
-		if (signal?.aborted) return resolve();
-		const timer = setTimeout(resolve, ms);
-		signal?.addEventListener("abort", () => {
-			clearTimeout(timer);
-			resolve();
-		});
-	});
-
 /**
- * Asks the backend what happened to an intake message whose request was
- * interrupted. Resolves as soon as the outcome is known, or at the end of the
- * recovery window with whatever the backend had confirmed by then.
+ * Asks the backend once what happened to an intake message whose request
+ * failed with a gateway error or timeout. One request, plus two more only when
+ * the message was saved and the documents did not exist before. No polling.
  */
-export async function recoverInterruptedIntake({
+export async function checkInterruptedIntake({
 	projectId,
 	message,
 	savedCountBefore,
 	hadDocumentsBefore,
-	signal,
 }: {
 	projectId: string | number;
 	message: string;
 	/** How many times this exact message was in the conversation before sending. */
 	savedCountBefore: number;
 	hadDocumentsBefore: boolean;
-	signal?: AbortSignal;
 }): Promise<IntakeRecoveryResult> {
-	const deadline = Date.now() + RECOVERY_WINDOW_MS;
-	let messageSaved = false;
-
-	while (!signal?.aborted) {
-		try {
-			if (!messageSaved) {
-				messageSaved =
-					countSavedMessage(await fetchConversation(projectId), message) > savedCountBefore;
-			}
-			if (messageSaved) {
-				// Existing documents are updated in place and there is no signal for
-				// when that finishes, so the saved message is the confirmation.
-				if (hadDocumentsBefore) return { messageSaved, documentsReady: true };
-				if (await bothDocumentsExist(projectId)) return { messageSaved, documentsReady: true };
-			}
-		} catch {
-			// The check itself failed (e.g. still offline); try again until the deadline.
-		}
-		if (Date.now() + RECOVERY_POLL_MS > deadline) break;
-		await pause(RECOVERY_POLL_MS, signal);
+	try {
+		const messageSaved =
+			countSavedMessage(await fetchConversation(projectId), message) > savedCountBefore;
+		// Existing documents are updated in place and the backend gives no signal
+		// for when that finishes, so their state is unknown here.
+		if (!messageSaved || hadDocumentsBefore) return { messageSaved, documentsReady: false };
+		return { messageSaved, documentsReady: await bothDocumentsExist(projectId) };
+	} catch {
+		// The check itself failed: report the original error, nothing was confirmed.
+		return { messageSaved: false, documentsReady: false };
 	}
-	return { messageSaved, documentsReady: false };
 }
 
 export const requirementsServices = { useRequirementsIntake, useBrdSrdLinks, fetchBrdSrdLinks };

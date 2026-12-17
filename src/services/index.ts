@@ -23,7 +23,7 @@ export {
 	brdSrdLinksKey,
 	INTAKE_MESSAGE_LABEL,
 	isInterruptedRequest,
-	recoverInterruptedIntake,
+	checkInterruptedIntake,
 	countSavedMessage,
 	type RequirementsIntakeResponse,
 	type BrdSrdLinks,

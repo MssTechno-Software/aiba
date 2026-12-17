@@ -22,7 +22,8 @@ import { useDocumentDownload } from "~/components/documents/useDocumentDownload"
 import {
 	brdSrdLinksKey,
 	isInterruptedRequest,
-	recoverInterruptedIntake,
+	checkInterruptedIntake,
+	getErrorMessage,
 	requirementsServices,
 	type BrdSrdLinks,
 	type RequirementsIntakeResponse,
@@ -35,7 +36,8 @@ const DOCS = { brd: DOCUMENT_TYPES.brd, srs: DOCUMENT_TYPES.srs };
 type ThreadItem =
 	| { kind: "user"; text: string; saved?: boolean }
 	| { kind: "reply"; response: RequirementsIntakeResponse }
-	| { kind: "notice"; tone: "success" | "warning"; text: string };
+	/** `canCheck`: offers "Check again" (the reply was lost but RAISE may still finish). */
+	| { kind: "notice"; tone: "success" | "warning"; text: string; canCheck?: boolean };
 
 function Bubble({ isMe, children }: { isMe: boolean; children: React.ReactNode }) {
 	return (
@@ -131,17 +133,28 @@ function Reply({ response }: { response: RequirementsIntakeResponse }) {
 	);
 }
 
-function Notice({ tone, text }: { tone: "success" | "warning"; text: string }) {
+function Notice({
+	tone,
+	text,
+	action,
+}: {
+	tone: "success" | "warning";
+	text: string;
+	action?: React.ReactNode;
+}) {
 	return (
 		<Bubble isMe={false}>
-			<p className="flex items-start gap-2">
-				{tone === "success" ? (
-					<CheckCircle2 className="mt-1 size-4 shrink-0 text-raise-gold" />
-				) : (
-					<AlertTriangle className="mt-1 size-4 shrink-0 text-raise-gold" />
-				)}
-				<span>{text}</span>
-			</p>
+			<div className="flex flex-col gap-2">
+				<p className="flex items-start gap-2">
+					{tone === "success" ? (
+						<CheckCircle2 className="mt-1 size-4 shrink-0 text-raise-gold" />
+					) : (
+						<AlertTriangle className="mt-1 size-4 shrink-0 text-raise-gold" />
+					)}
+					<span>{text}</span>
+				</p>
+				{action && <div className="pl-6">{action}</div>}
+			</div>
 		</Bubble>
 	);
 }
@@ -175,10 +188,17 @@ export function BrdSrdPanel({ projectId, savedMessages, links, ready, onOpenDocu
 	const { toast } = useToast();
 	const queryClient = useQueryClient();
 	const { download, downloading } = useDocumentDownload(projectId);
-	// Set while RAISE checks the backend after an interrupted request.
+	// Set during the single check after an interrupted request.
 	const [recovering, setRecovering] = useState(false);
-	const recoveryAbortRef = useRef<AbortController | null>(null);
-	useEffect(() => () => recoveryAbortRef.current?.abort(), []);
+	// Set while the user's "Check again" request runs.
+	const [checking, setChecking] = useState(false);
+	const mountedRef = useRef(true);
+	useEffect(
+		() => () => {
+			mountedRef.current = false;
+		},
+		[],
+	);
 	const [thread, setThread] = useState<ThreadItem[]>([]);
 	const [text, setText] = useState("");
 	// Mirror of the input for code that runs after an await.
@@ -266,26 +286,24 @@ export function BrdSrdPanel({ projectId, savedMessages, links, ready, onOpenDocu
 	};
 
 	/**
-	 * The request failed in a way where the backend may still have processed it
-	 * (gateway timeout, dropped connection). Ask the backend what happened
-	 * instead of reporting a failure that a page refresh would contradict.
+	 * The request failed with a gateway error or timeout (502/503/504, dropped
+	 * connection), where the backend may still have received the message. Ask
+	 * the backend once whether it did; nothing is polled. Without this check,
+	 * "Try again" could send (and pay for) the same message twice.
 	 */
 	const recover = async (message: string, savedCountBefore: number) => {
-		const controller = new AbortController();
-		recoveryAbortRef.current = controller;
 		setRecovering(true);
 		try {
-			const result = await recoverInterruptedIntake({
+			const result = await checkInterruptedIntake({
 				projectId,
 				message,
 				savedCountBefore,
 				hadDocumentsBefore: hasLinks,
-				signal: controller.signal,
 			});
-			if (controller.signal.aborted) return;
+			if (!mountedRef.current) return;
 
 			if (!result.messageSaved) {
-				// Nothing reached the backend: keep the text so the user can resend.
+				// Nothing reached the backend: show the error and keep the text to resend.
 				setThread((current) => current.slice(0, -1));
 				return;
 			}
@@ -300,12 +318,13 @@ export function BrdSrdPanel({ projectId, savedMessages, links, ready, onOpenDocu
 					? {
 							kind: "notice",
 							tone: "success",
-							text: "The server took longer than usual to answer, but RAISE finished: your requirements were saved and the BRD and SRS are ready.",
+							text: "The server returned an error before RAISE replied, but your requirements were saved and the BRD and SRS are ready.",
 						}
 					: {
 							kind: "notice",
 							tone: "warning",
-							text: "Your message was saved, but RAISE's reply didn't arrive in time. Send a short follow-up, such as \"Please continue\", to get the next questions.",
+							canCheck: true,
+							text: "Your message was saved, but the server returned an error before RAISE replied. RAISE may still be finishing in the background. Select Check again in a minute, or send a short follow-up such as \"Please continue\".",
 						},
 			]);
 			if (result.documentsReady) {
@@ -319,8 +338,42 @@ export function BrdSrdPanel({ projectId, savedMessages, links, ready, onOpenDocu
 				void queryClient.invalidateQueries({ queryKey: ["document", String(projectId)] });
 			}
 		} finally {
-			if (recoveryAbortRef.current === controller) recoveryAbortRef.current = null;
-			setRecovering(false);
+			if (mountedRef.current) setRecovering(false);
+		}
+	};
+
+	/** "Check again": asks the backend for the documents once, when the user chooses. */
+	const checkAgain = async () => {
+		if (checking) return;
+		setChecking(true);
+		try {
+			const found = await queryClient.fetchQuery({
+				queryKey: brdSrdLinksKey(projectId),
+				queryFn: () => requirementsServices.fetchBrdSrdLinks(projectId),
+				staleTime: 0,
+			});
+			if (!mountedRef.current) return;
+			void queryClient.invalidateQueries({ queryKey: ["chat-history", String(projectId)] });
+			if (found) {
+				void queryClient.invalidateQueries({ queryKey: ["document", String(projectId)] });
+				setThread((current) => [
+					...current.map((item) => (item.kind === "notice" ? { ...item, canCheck: false } : item)),
+					{ kind: "notice", tone: "success", text: "The latest BRD and SRS are loaded from the server." },
+				]);
+			} else {
+				toast({
+					title: "Not ready yet",
+					description: "RAISE hasn't finished the BRD and SRS yet. Check again in a minute.",
+				});
+			}
+		} catch (checkError) {
+			toast({
+				title: "Couldn't check the documents",
+				description: getErrorMessage(checkError),
+				variant: "destructive",
+			});
+		} finally {
+			if (mountedRef.current) setChecking(false);
 		}
 	};
 
@@ -428,7 +481,19 @@ export function BrdSrdPanel({ projectId, savedMessages, links, ready, onOpenDocu
 									{item.text}
 								</Bubble>
 							) : item.kind === "notice" ? (
-								<Notice key={index} tone={item.tone} text={item.text} />
+								<Notice
+									key={index}
+									tone={item.tone}
+									text={item.text}
+									action={
+										item.canCheck ? (
+											<Button size="sm" variant="outline" onClick={checkAgain} disabled={checking} aria-busy={checking}>
+												{checking && <Loader2 className="size-4 animate-spin" />}
+												{checking ? "Checking..." : "Check again"}
+											</Button>
+										) : undefined
+									}
+								/>
 							) : (
 								<Reply key={index} response={item.response} />
 							),
@@ -439,8 +504,7 @@ export function BrdSrdPanel({ projectId, savedMessages, links, ready, onOpenDocu
 								className="mx-auto flex max-w-md items-center gap-2 rounded-2xl border border-raise-border/70 bg-card px-3 py-1.5 text-center text-xs text-muted-foreground shadow-sm"
 							>
 								<Loader2 className="size-3.5 shrink-0 animate-spin text-raise-gold" />
-								The connection timed out while RAISE was working. Checking whether your requirements were
-								processed…
+								The server returned an error. Checking whether your message was saved…
 							</p>
 						)}
 						{isPending && (
