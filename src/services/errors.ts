@@ -85,7 +85,7 @@ const KNOWN_BACKEND_MESSAGES: {
 		// 409 from POST /requirements-intake while an earlier request is still generating.
 		pattern: /still being generated|generation_in_progress/i,
 		message: () =>
-			"RAISE is still generating the BRD and SRS for this project. Please don't send your message again: wait a few minutes, then select Check again.",
+			"RAISE is still generating the BRD and SRS for this project. Please don't send your message again: wait a few minutes, then select Check documents.",
 	},
 	{
 		pattern: /user stories not found/i,

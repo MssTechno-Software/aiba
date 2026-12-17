@@ -27,6 +27,8 @@ import { documentDrafts } from "~/lib/document-drafts";
  *   → status "need_more_info":      clarifying_questions, missing_areas, summary_of_understanding
  *   → status "documents_generated": brd, src (structured documents), summary_of_understanding,
  *     quality { BRD | SRC: { score, target, passed, remaining_issues } } (may be below target)
+ *   → status "documents_already_generated": message, brd_download_link, src_download_link
+ *     (the documents exist and the message asked for no change, e.g. "Hi")
  *   → 409 status "generation_in_progress": an earlier request is still generating
  * GET  /documentation/BRD-SRC/{project_id}
  *   → brd_download_link, src_download_link   (404 until both documents exist)
@@ -58,6 +60,13 @@ export type RequirementsIntakeResponse =
 			/** quality.BRD / quality.SRC (read with documentQuality()). Documents are
 			 *  generated even when a score is below its target. */
 			quality?: Record<string, unknown>;
+	  }
+	| {
+			/** The documents exist and the message asked for no change (e.g. a greeting). */
+			status: "documents_already_generated";
+			message?: string;
+			brdDownloadLink?: string;
+			srcDownloadLink?: string;
 	  };
 
 /** One document's quality check, exactly as the backend reported it. */
@@ -141,6 +150,9 @@ function validateIntake(res: unknown): RequirementsIntakeResponse {
 		return data as RequirementsIntakeResponse;
 	}
 	if (data.status === "documents_generated" && isObject(data.brd) && isObject(data.src)) {
+		return data as RequirementsIntakeResponse;
+	}
+	if (data.status === "documents_already_generated") {
 		return data as RequirementsIntakeResponse;
 	}
 
@@ -229,6 +241,26 @@ const useRequirementsIntake = () => {
 					.catch(() => undefined);
 				// Any BRD / SRS content loaded earlier is now out of date.
 				void queryClient.invalidateQueries({ queryKey: documentsKey(projectId) });
+			} else if (response.status === "documents_already_generated") {
+				// Nothing changed, so loaded documents and drafts stay. Only fill in
+				// links the page does not have yet, from this response when it sent
+				// them (no extra request), otherwise with one links request.
+				const current = queryClient.getQueryData<BrdSrdLinks | null>(linksKey);
+				if (!current?.brdDownloadLink || !current?.srcDownloadLink) {
+					const brdDownloadLink = nonEmpty(response.brdDownloadLink);
+					const srcDownloadLink = nonEmpty(response.srcDownloadLink);
+					if (brdDownloadLink || srcDownloadLink) {
+						queryClient.setQueryData<BrdSrdLinks>(linksKey, {
+							...current,
+							brdDownloadLink: brdDownloadLink ?? current?.brdDownloadLink,
+							srcDownloadLink: srcDownloadLink ?? current?.srcDownloadLink,
+						});
+					} else {
+						void queryClient
+							.fetchQuery({ queryKey: linksKey, queryFn: () => fetchBrdSrdLinks(projectId), staleTime: 0 })
+							.catch(() => undefined);
+					}
+				}
 			} else {
 				// Still collecting requirements, so no documents exist yet. Record that,
 				// so the links are not requested just to receive a 404.

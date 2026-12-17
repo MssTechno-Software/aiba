@@ -50,7 +50,7 @@ const DOCS = { brd: DOCUMENT_TYPES.brd, srs: DOCUMENT_TYPES.srs };
 type ThreadItem =
 	| { kind: "user"; text: string; saved?: boolean }
 	| { kind: "reply"; response: RequirementsIntakeResponse }
-	/** `canCheck`: offers "Check again" (the reply was lost but RAISE may still finish). */
+	/** `canCheck`: offers "Check documents" (the reply was lost but RAISE may still finish). */
 	| { kind: "notice"; tone: "success" | "warning"; text: string; canCheck?: boolean };
 
 function Bubble({ isMe, children }: { isMe: boolean; children: React.ReactNode }) {
@@ -161,6 +161,20 @@ function Reply({
 		);
 	}
 
+	if (response.status === "documents_already_generated") {
+		return (
+			<Bubble isMe={false}>
+				<p className="flex items-start gap-2">
+					<CheckCircle2 className="mt-1 size-4 shrink-0 text-raise-gold" />
+					<span>
+						{response.message ||
+							`Your ${DOCS.brd.short} and ${DOCS.srs.short} are already generated for this project. To change them, send your new or updated requirements.`}
+					</span>
+				</p>
+			</Bubble>
+		);
+	}
+
 	return (
 		<Bubble isMe={false}>
 			<div className="flex flex-col gap-2.5">
@@ -178,7 +192,7 @@ function Reply({
 						</ol>
 					</div>
 				)}
-				{response.nextAction && <p className="text-xs leading-5 text-muted-foreground">{response.nextAction}</p>}
+				{/* next_action is an instruction for API clients (it names force_generate), not for people: not shown. */}
 				{action}
 			</div>
 		</Bubble>
@@ -242,7 +256,7 @@ export function BrdSrdPanel({ projectId, savedMessages, links, ready, onOpenDocu
 	const { download, downloading } = useDocumentDownload(projectId);
 	// Set during the single check after an interrupted request.
 	const [recovering, setRecovering] = useState(false);
-	// Set while the user's "Check again" request runs.
+	// Set while the user's "Check documents" request runs.
 	const [checking, setChecking] = useState(false);
 	const mountedRef = useRef(true);
 	useEffect(
@@ -328,11 +342,10 @@ export function BrdSrdPanel({ projectId, savedMessages, links, ready, onOpenDocu
 		);
 	const busy = isPending || recovering;
 	const canSend = ready && !busy;
-	// The latest requirements message of this conversation: what "Generate now"
-	// and "Regenerate" send when nothing new is typed.
+	// The latest requirements message of this conversation: what "Regenerate"
+	// sends when nothing new is typed.
 	const lastRequirement =
 		[...thread].reverse().find((item): item is Extract<ThreadItem, { kind: "user" }> => item.kind === "user")?.text ?? "";
-	const lastItem = thread[thread.length - 1];
 	const lastGeneratedIndex = thread.reduce(
 		(found, item, i) => (item.kind === "reply" && item.response.status === "documents_generated" ? i : found),
 		-1,
@@ -353,7 +366,8 @@ export function BrdSrdPanel({ projectId, savedMessages, links, ready, onOpenDocu
 	 * The request failed with a gateway error or timeout (502/503/504, dropped
 	 * connection), where the backend may still have received the message. Ask
 	 * the backend once whether it did; nothing is polled. Without this check,
-	 * "Try again" could send (and pay for) the same message twice.
+	 * "Try again" could send (and pay for) the same message twice. Later checks
+	 * are manual only ("Check documents", a read-only GET).
 	 */
 	const recover = async (message: string, savedCountBefore: number, addedBubble: boolean) => {
 		setRecovering(true);
@@ -375,9 +389,14 @@ export function BrdSrdPanel({ projectId, savedMessages, links, ready, onOpenDocu
 			reset();
 			if (addedBubble) clearSentText(message);
 			void queryClient.invalidateQueries({ queryKey: ["chat-history", String(projectId)] });
+			if (addedBubble) {
+				setThread((current) => [...current.slice(0, -1), { kind: "user", text: message, saved: true }]);
+			}
+
+			const documentsReady = result.documentsReady;
 			setThread((current) => [
-				...(addedBubble ? [...current.slice(0, -1), { kind: "user", text: message, saved: true } as ThreadItem] : current),
-				result.documentsReady
+				...current,
+				documentsReady
 					? {
 							kind: "notice",
 							tone: "success",
@@ -387,10 +406,10 @@ export function BrdSrdPanel({ projectId, savedMessages, links, ready, onOpenDocu
 							kind: "notice",
 							tone: "warning",
 							canCheck: true,
-							text: "Your message was saved, but the server returned an error before RAISE replied. RAISE may still be finishing in the background. Select Check again in a minute, or send a short follow-up such as \"Please continue\".",
+							text: "Your requirements were saved, but the server returned an error before RAISE replied. RAISE may still be generating the BRD and SRS, which can take a few minutes. Please don't send your message again: select Check documents in a few minutes to see whether they are ready.",
 						},
 			]);
-			if (result.documentsReady) {
+			if (documentsReady) {
 				void queryClient
 					.fetchQuery({
 						queryKey: brdSrdLinksKey(projectId),
@@ -405,7 +424,10 @@ export function BrdSrdPanel({ projectId, savedMessages, links, ready, onOpenDocu
 		}
 	};
 
-	/** "Check again": asks the backend for the documents once, when the user chooses. */
+	/**
+	 * "Check documents": asks the backend for the documents once, when the user
+	 * chooses. Read-only (GET /documentation/BRD-SRC): it never starts AI generation.
+	 */
 	const checkAgain = async () => {
 		if (checking) return;
 		setChecking(true);
@@ -427,7 +449,7 @@ export function BrdSrdPanel({ projectId, savedMessages, links, ready, onOpenDocu
 			} else {
 				toast({
 					title: "Not ready yet",
-					description: "RAISE hasn't finished the BRD and SRS yet. Check again in a minute.",
+					description: "RAISE hasn't finished the BRD and SRS yet. Select Check documents again in a few minutes.",
 				});
 			}
 		} catch (checkError) {
@@ -443,8 +465,8 @@ export function BrdSrdPanel({ projectId, savedMessages, links, ready, onOpenDocu
 
 	/**
 	 * Sends one intake request. `mode` is the user's explicit action: a normal
-	 * message ("submit"), "Generate now" ("force") or "Regenerate". Without newly
-	 * typed text, "force" and "regenerate" send the latest requirements message.
+	 * message ("submit") or "Regenerate". Without newly typed text,
+	 * "regenerate" sends the latest requirements message.
 	 */
 	const send = async (mode: IntakeMode = "submit") => {
 		const typed = text.trim();
@@ -566,7 +588,7 @@ export function BrdSrdPanel({ projectId, savedMessages, links, ready, onOpenDocu
 										item.canCheck ? (
 											<Button size="sm" variant="outline" onClick={checkAgain} disabled={checking} aria-busy={checking}>
 												{checking && <Loader2 className="size-4 animate-spin" />}
-												{checking ? "Checking..." : "Check again"}
+												{checking ? "Checking..." : "Check documents"}
 											</Button>
 										) : undefined
 									}
@@ -576,21 +598,6 @@ export function BrdSrdPanel({ projectId, savedMessages, links, ready, onOpenDocu
 									key={index}
 									response={item.response}
 									showQuality={index === lastGeneratedIndex}
-									action={
-										item === lastItem && item.response.status === "need_more_info" ? (
-											<div>
-												<Button
-													size="sm"
-													variant="outline"
-													onClick={() => void send("force")}
-													disabled={!canSend || !lastRequirement}
-													title="Generate the BRD and SRS now from the requirements given so far, without answering these questions"
-												>
-													Generate documents now
-												</Button>
-											</div>
-										) : undefined
-									}
 								/>
 							),
 						)}
@@ -611,9 +618,7 @@ export function BrdSrdPanel({ projectId, savedMessages, links, ready, onOpenDocu
 								<Loader2 className="size-3.5 shrink-0 animate-spin text-raise-gold" />
 								{activeMode === "regenerate"
 									? "Regenerating the BRD and SRS. This can take a few minutes."
-									: activeMode === "force"
-										? "Generating the BRD and SRS. This can take a few minutes."
-										: "Analysing your requirements. Generating documents can take up to a minute."}
+									: "Analysing your requirements. Generating documents can take up to a minute."}
 							</p>
 						)}
 					</div>
@@ -635,7 +640,7 @@ export function BrdSrdPanel({ projectId, savedMessages, links, ready, onOpenDocu
 									// Resending is refused until the running generation finishes.
 									<Button size="sm" variant="outline" onClick={checkAgain} disabled={checking} aria-busy={checking}>
 										{checking && <Loader2 className="size-4 animate-spin" />}
-										{checking ? "Checking..." : "Check again"}
+										{checking ? "Checking..." : "Check documents"}
 									</Button>
 								) : (
 									<Button
@@ -735,6 +740,13 @@ export function BrdSrdPanel({ projectId, savedMessages, links, ready, onOpenDocu
 								{text.trim() ? ", including the message you have typed" : ""}. Changes saved in the editor, and
 								unsaved editor changes, are replaced.
 							</DialogDescription>
+							<p className="flex items-start gap-2 rounded-lg border border-raise-gold/40 bg-raise-gold/10 px-3 py-2 text-sm leading-5">
+								<AlertTriangle className="mt-0.5 size-4 shrink-0 text-raise-gold" />
+								<span>
+									Regenerating uses AI again, so it adds to your usage cost. Select Regenerate only if you
+									need new documents.
+								</span>
+							</p>
 						</DialogHeader>
 						<DialogFooter className="flex gap-2 items-stretch">
 							<DialogClose asChild>
