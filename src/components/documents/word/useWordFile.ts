@@ -23,6 +23,9 @@ type LoadOptions = {
 	refresh?: boolean;
 };
 
+/** Documents whose Word file was already rebuilt this session ("projectId:docKey"). */
+const rebuiltFiles = new Set<string>();
+
 export type WordFileState =
 	| { status: "idle" | "loading"; bound?: undefined; error?: undefined }
 	| { status: "ready"; bound: BoundDocument; error?: undefined }
@@ -83,9 +86,22 @@ export function useWordFile(projectId: string, docKey: DocKey) {
 				}
 				const docx = await parseDocx(await fetchDocumentFile(fileLink));
 				const bound = bindDocument(docx, content, project);
-				if (!rebuild && (bound.missingSections.length > 0 || bound.unbound.length > 0)) {
+				// A whole section of the saved content missing from the file means the
+				// file is older than the content: ask the backend to rebuild it, once per
+				// project and document while the app is open. Rebuilding regenerates both
+				// Word files, so single values that do not match never trigger it (they
+				// stay readable and are kept unchanged on save).
+				const rebuildKey = `${projectId}:${docKey}`;
+				if (!rebuild && bound.missingSections.length > 0 && !rebuiltFiles.has(rebuildKey)) {
+					rebuiltFiles.add(rebuildKey);
 					disposeDocx(docx);
 					return attempt(true);
+				}
+				if (import.meta.env.DEV && (bound.missingSections.length > 0 || bound.unbound.length > 0)) {
+					console.warn(`[RAISE] ${docKey.toUpperCase()} Word file does not show all saved content`, {
+						missingSections: bound.missingSections,
+						unbound: bound.unbound,
+					});
 				}
 				return bound;
 			};

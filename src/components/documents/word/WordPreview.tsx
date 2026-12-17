@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
 
 import type { EditableDocument, ProjectType } from "~/services";
@@ -9,6 +9,7 @@ import { DocumentOutline } from "../DocumentOutline";
 import { WordDocument, type WordEditorState } from "./WordDocument";
 import { projectFieldsOf, sectionDomId, sectionIdMap } from "./wordHelpers";
 import { useWordFile } from "./useWordFile";
+import { PX_PER_PT } from "./wordStyles";
 
 type WordPreviewProps = {
 	projectId: string;
@@ -83,7 +84,7 @@ export function WordPreview({ projectId, project, docKey, document, fallback }: 
 			<aside className="hidden xl:block">
 				<DocumentOutline items={outline} className="sticky top-6 max-h-[calc(100vh-3rem)] overflow-y-auto raise-scroll" />
 			</aside>
-			<div className="min-w-0 overflow-x-auto rounded-xl bg-[#e8eaed] px-4 py-8">
+			<FitToWidth pageWidthPx={word.bound.docx.page.widthPt * PX_PER_PT}>
 				<WordDocument
 					bound={word.bound}
 					state={state}
@@ -91,6 +92,51 @@ export function WordPreview({ projectId, project, docKey, document, fallback }: 
 					editable={false}
 					onChange={noChange}
 				/>
+			</FitToWidth>
+		</div>
+	);
+}
+
+/** Horizontal padding of the grey page background, in px (px-4 on both sides). */
+const CANVAS_PADDING_PX = 32;
+
+/**
+ * Shows the pages at full size when they fit, otherwise scaled down to the
+ * available width (like Word's "fit to width"), so no page is cut off. The
+ * pages keep their real size for layout; only the drawing is scaled.
+ */
+function FitToWidth({ pageWidthPx, children }: { pageWidthPx: number; children: React.ReactNode }) {
+	const outer = useRef<HTMLDivElement>(null);
+	const inner = useRef<HTMLDivElement>(null);
+	const [scale, setScale] = useState(1);
+	const [height, setHeight] = useState<number | null>(null);
+
+	useLayoutEffect(() => {
+		const el = outer.current;
+		const content = inner.current;
+		if (!el || !content) return;
+		const measure = () => {
+			const available = el.clientWidth - CANVAS_PADDING_PX;
+			const next = available > 0 ? Math.min(1, available / pageWidthPx) : 1;
+			setScale(next);
+			setHeight(content.offsetHeight * next);
+		};
+		measure();
+		const observer = new ResizeObserver(measure);
+		observer.observe(el);
+		observer.observe(content);
+		return () => observer.disconnect();
+	}, [pageWidthPx]);
+
+	return (
+		<div ref={outer} className="min-w-0 overflow-hidden rounded-xl bg-[#e8eaed] px-4 py-8">
+			<div style={{ height: height ?? undefined, width: scale < 1 ? pageWidthPx * scale : undefined }} className="mx-auto">
+				<div
+					ref={inner}
+					style={scale < 1 ? { width: pageWidthPx, transform: `scale(${scale})`, transformOrigin: "top left" } : undefined}
+				>
+					{children}
+				</div>
 			</div>
 		</div>
 	);

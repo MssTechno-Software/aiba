@@ -111,6 +111,7 @@ const Project = () => {
 		: hasDocuments
 			? "brd"
 			: "requirements";
+	const isDocumentTab = (DOC_KEYS as string[]).includes(activeTab);
 	const selectTab = (tab: ProjectTab) => {
 		setSearchParams(
 			(params) => {
@@ -381,7 +382,8 @@ const Project = () => {
 					</Tabs>
 				</Card>
 
-				{project && (
+				{/* Document tabs use the full width for the pages; the details stay on the other tabs. */}
+				{project && !isDocumentTab && (
 					<Card className="w-full lg:w-1/4 lg:max-w-sm">
 						<CardHeader className="flex flex-row items-center justify-between px-6 py-4 border-b border-border bg-raise-surface/40">
 							<CardTitle className="text-lg">Project Details</CardTitle>

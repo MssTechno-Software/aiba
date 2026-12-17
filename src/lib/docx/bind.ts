@@ -124,6 +124,13 @@ function matchesText(value: JsonValue | undefined, text: string): boolean {
 	return false;
 }
 
+/** The paragraphs a text value is printed as: one per blank-line-separated part. */
+const paragraphsOf = (value: string) =>
+	value
+		.split(/\n\s*\n/)
+		.map((part) => part.trim())
+		.filter(Boolean);
+
 const pathKey = (path: Path) => JSON.stringify(path);
 const wildcardKey = (path: Path) => JSON.stringify(path.map((p) => (typeof p === "number" ? "*" : p)));
 
@@ -256,6 +263,34 @@ class Binder {
 		return visit(root);
 	}
 
+	/**
+	 * An unused text value the Word file prints as several paragraphs (the
+	 * backend starts a new paragraph at every blank line), whose first paragraph
+	 * shows `text`. Returns the value's path and its paragraphs.
+	 */
+	findMultiParagraph(root: Path, text: string): { path: Path; parts: string[] } | null {
+		const t = normalise(text);
+		if (!t) return null;
+		const visit = (path: Path): { path: Path; parts: string[] } | null => {
+			const value = this.value(path);
+			if (typeof value === "string") {
+				if (this.isUsed(path)) return null;
+				const parts = paragraphsOf(value);
+				return parts.length > 1 && normalise(parts[0]) === t ? { path, parts } : null;
+			}
+			if (!value || typeof value !== "object") return null;
+			const entries: [string | number, JsonValue][] = Array.isArray(value)
+				? value.map((v, i) => [i, v])
+				: Object.entries(value);
+			for (const [k] of entries) {
+				const hit = visit([...path, k]);
+				if (hit) return hit;
+			}
+			return null;
+		};
+		return visit(root);
+	}
+
 	/** "FR-001 - Catalogue Search": two plain fields of one record joined by a separator. */
 	findComposite(root: Path, text: string): { element: Path; paths: [Path, Path]; separator: string } | null {
 		const t = normalise(text);
@@ -308,6 +343,9 @@ function bindTable(binder: Binder, table: DocTable, state: SectionState): Segmen
 		return true;
 	};
 
+	const absentAndBlank = (record: JsonObject, field: string, r: number, c: number) =>
+		!(field in record) && !normalise(cellText(r, c));
+
 	// A table with a header row: an array of records, one row each.
 	if (headerRows > 0) {
 		const columns = table.rows[headerRows - 1].cells.map((c) => normalise(c.text));
@@ -345,7 +383,7 @@ function bindTable(binder: Binder, table: DocTable, state: SectionState): Segmen
 				mapped.forEach((field, c) => {
 					if (!field) return;
 					total++;
-					if (matchesText(records[i][field], cellText(headerRows + i, c))) ok++;
+					if (matchesText(records[i][field], cellText(headerRows + i, c)) || absentAndBlank(records[i], field, headerRows + i, c)) ok++;
 				});
 			}
 			if (total === 0 || ok / total < 0.8) continue;
@@ -356,7 +394,10 @@ function bindTable(binder: Binder, table: DocTable, state: SectionState): Segmen
 			});
 			for (let i = 0; i < bodyRows; i++) {
 				mapped.forEach((field, c) => {
-					if (field) bindValue([...arrayPath, i, field], headerRows + i, c);
+					if (!field) return;
+					// A record without this field is printed as an empty cell; editing it adds the field.
+					if (absentAndBlank(records[i], field, headerRows + i, c)) cells[headerRows + i][c] = { kind: "leaf", path: [...arrayPath, i, field] };
+					else bindValue([...arrayPath, i, field], headerRows + i, c);
 				});
 			}
 			// Column order (and the order of every record's fields) as printed.
@@ -426,7 +467,46 @@ function bindSectionBlocks(binder: Binder, blocks: DocBlock[], root: Path): Segm
 		state.listIndex = 0;
 	};
 
-	for (const block of blocks) {
+	/**
+	 * A text value printed as several paragraphs starting at blocks[index]: binds
+	 * it to the first paragraph (which shows the whole value) and returns how many
+	 * blocks it covers, or 0 when it is not such a value.
+	 */
+	const bindMultiParagraph = (index: number): number => {
+		const block = blocks[index];
+		if (block.kind !== "paragraph") return 0;
+		const candidates: Path[] = [];
+		const hit = binder.findMultiParagraph(state.scope, block.text) ?? binder.findMultiParagraph(state.root, block.text);
+		if (state.target && typeof binder.value(state.target) === "string") candidates.push(state.target);
+		if (hit) candidates.push(hit.path);
+		for (const path of candidates) {
+			const value = binder.value(path);
+			if (typeof value !== "string" || binder.isUsed(path)) continue;
+			const parts = paragraphsOf(value);
+			if (parts.length < 2 || normalise(parts[0]) !== normalise(block.text)) continue;
+			let next = index + 1;
+			let matched = 1;
+			while (matched < parts.length && next < blocks.length) {
+				const b = blocks[next];
+				if (isBlank(b)) {
+					next++;
+					continue;
+				}
+				if (b.kind !== "paragraph" || headingLevel(b) || isBullet(b) || normalise(b.text) !== normalise(parts[matched])) break;
+				matched++;
+				next++;
+			}
+			if (matched < parts.length) continue;
+			binder.use(path);
+			segments.push({ kind: "paragraph", block, path });
+			setTarget(null);
+			return next - index;
+		}
+		return 0;
+	};
+
+	for (let index = 0; index < blocks.length; index++) {
+		const block = blocks[index];
 		if (block.kind === "table") {
 			segments.push(bindTable(binder, block, state));
 			continue;
@@ -515,6 +595,11 @@ function bindSectionBlocks(binder: Binder, blocks: DocBlock[], root: Path): Segm
 		}
 
 		// A paragraph: the expected value, or a value found in this section.
+		const covered = bindMultiParagraph(index);
+		if (covered) {
+			index += covered - 1;
+			continue;
+		}
 		if (state.target && !binder.isUsed(state.target) && isPrimitive(binder.value(state.target)) && matchesText(binder.value(state.target), block.text)) {
 			binder.use(state.target);
 			segments.push({ kind: "paragraph", block, path: state.target });
@@ -624,22 +709,74 @@ export function bindDocument(docx: DocxDocument, content: DocContent, project: P
 	const trailer: Segment[] = [];
 	const sections = new Map<string, ContentSection>();
 
+	// Table of contents: entries after a "Contents" heading, rebuilt from the headings.
+	// It may sit before the first section or between sections (the backend prints
+	// Revision History and Review and Sign-off, which are content keys, before it).
+	let tocDone = false;
+	const staticRegion = (blocks: DocBlock[]): Segment[] => {
+		const out: Segment[] = [];
+		for (let p = 0; p < blocks.length; p++) {
+			const block = blocks[p];
+			if (!tocDone && headingLevel(block) === 1 && /^(table of )?contents$/i.test(block.kind === "paragraph" ? block.text.trim() : "")) {
+				out.push({ kind: "static", block });
+				let q = p + 1;
+				const entries: DocParagraph[] = [];
+				while (q < blocks.length) {
+					const b = blocks[q];
+					if (b.kind !== "paragraph" || headingLevel(b) || b.pageBreak || isBlank(b)) break;
+					entries.push(b);
+					q++;
+				}
+				if (entries.length) {
+					const level1 = entries.find((e) => e.style.leftPt === 0) ?? entries[0];
+					const level2 = entries.find((e) => e.style.leftPt > 0) ?? null;
+					out.push({ kind: "toc", level1, level2 });
+					tocDone = true;
+					p = q - 1;
+				}
+				continue;
+			}
+			out.push(bindProjectBlock(block, project));
+		}
+		return out;
+	};
+
+	const nextLevel1 = (from: number) => {
+		let end = from + 1;
+		while (end < body.length && headingLevel(body[end]) !== 1) end++;
+		return end;
+	};
+
 	let i = 0;
 	while (i < body.length && !keyOfHeading(body[i])) i++;
-	const preambleBlocks = body.slice(0, i);
+	preamble.push(...staticRegion(body.slice(0, i)));
+	let lastSection: ContentSection | null = null;
 
 	while (i < body.length) {
 		const heading = keyOfHeading(body[i]);
-		if (!heading || sections.has(heading.key)) break;
-		let end = i + 1;
-		while (end < body.length && headingLevel(body[end]) !== 1) end++;
+		if (!heading || sections.has(heading.key)) {
+			// A top-level part that is not a content section (e.g. "Contents").
+			// When content sections follow, it stays in place after the previous
+			// section; otherwise it starts the trailer (e.g. appendix diagrams).
+			const end = nextLevel1(i);
+			const moreSections = body.slice(end).some((b) => {
+				const h = keyOfHeading(b);
+				return !!h && !sections.has(h.key);
+			});
+			if (!moreSections || !lastSection) break;
+			lastSection.segments.push(...staticRegion(body.slice(i, end)));
+			i = end;
+			continue;
+		}
+		const end = nextLevel1(i);
 		const blocks = body.slice(i + 1, end);
 		binder.useHeading([heading.key]);
 		const segments: Segment[] = [
 			{ kind: "heading", block: body[i] as DocParagraph, path: [heading.key], level: 1, numbered: heading.numbered },
 			...bindSectionBlocks(binder, blocks, [heading.key]),
 		];
-		sections.set(heading.key, { key: heading.key, segments, numbered: heading.numbered });
+		lastSection = { key: heading.key, segments, numbered: heading.numbered };
+		sections.set(heading.key, lastSection);
 		i = end;
 	}
 
@@ -657,32 +794,6 @@ export function bindDocument(docx: DocxDocument, content: DocContent, project: P
 	}
 	for (const block of body.slice(i)) trailer.push({ kind: "static", block });
 
-	// Table of contents: entries after a "Contents" heading, rebuilt from the headings.
-	let tocDone = false;
-	for (let p = 0; p < preambleBlocks.length; p++) {
-		const block = preambleBlocks[p];
-		if (!tocDone && headingLevel(block) === 1 && /^(table of )?contents$/i.test(block.kind === "paragraph" ? block.text.trim() : "")) {
-			preamble.push({ kind: "static", block });
-			let q = p + 1;
-			const entries: DocParagraph[] = [];
-			while (q < preambleBlocks.length) {
-				const b = preambleBlocks[q];
-				if (b.kind !== "paragraph" || headingLevel(b) || b.pageBreak || isBlank(b)) break;
-				entries.push(b);
-				q++;
-			}
-			if (entries.length) {
-				const level1 = entries.find((e) => e.style.leftPt === 0) ?? entries[0];
-				const level2 = entries.find((e) => e.style.leftPt > 0) ?? null;
-				preamble.push({ kind: "toc", level1, level2 });
-				tocDone = true;
-				p = q - 1;
-				continue;
-			}
-			continue;
-		}
-		preamble.push(bindProjectBlock(block, project));
-	}
 
 	const contentBlocks = sectionList.flatMap((s) => s.segments);
 	const templates: Templates = {

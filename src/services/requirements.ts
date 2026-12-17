@@ -241,7 +241,7 @@ export const isInterruptedRequest = (error: unknown) =>
 		error.status === 503 ||
 		error.status === 504);
 
-const RECOVERY_POLL_MS = 8_000;
+const RECOVERY_POLL_MS = 15_000;
 const RECOVERY_WINDOW_MS = 4 * 60_000;
 
 export type IntakeRecoveryResult = {
