@@ -8,6 +8,7 @@ import {
 	Download,
 	FileText,
 	Loader2,
+	RefreshCw,
 	SendHorizonal,
 	UserIcon,
 } from "lucide-react";
@@ -24,10 +25,23 @@ import {
 	isInterruptedRequest,
 	checkInterruptedIntake,
 	getErrorMessage,
+	isGenerationInProgress,
 	requirementsServices,
 	type BrdSrdLinks,
+	documentQuality,
+	type DocumentQuality,
+	type IntakeMode,
 	type RequirementsIntakeResponse,
 } from "~/services";
+import {
+	Dialog,
+	DialogClose,
+	DialogContent,
+	DialogDescription,
+	DialogFooter,
+	DialogHeader,
+	DialogTitle,
+} from "~/components/ui/dialog";
 
 /** The two documents the intake generates (the backend calls the SRS "SRC"). */
 type DocKind = "brd" | "srs";
@@ -95,8 +109,43 @@ function Summary({ text }: { text: string }) {
 	);
 }
 
-function Reply({ response }: { response: RequirementsIntakeResponse }) {
+/** One document's backend quality result: score, target, verdict and every remaining issue. */
+function QualityResult({ label, quality }: { label: string; quality: DocumentQuality }) {
+	const facts = [
+		quality.score !== undefined ? `Score ${quality.score}` : null,
+		quality.target !== undefined ? `target ${quality.target}` : null,
+		quality.passed === undefined ? null : quality.passed ? "Passed" : "Not passed",
+	].filter(Boolean);
+	return (
+		<div>
+			<SectionLabel>{label} quality</SectionLabel>
+			{facts.length > 0 && <p className="mt-0.5 text-[13px] leading-5">{facts.join(" · ")}</p>}
+			{quality.remainingIssues.length > 0 && (
+				<ol className="mt-1 list-decimal space-y-1 pl-5 text-[13px] leading-5 marker:font-semibold marker:text-raise-gold">
+					{quality.remainingIssues.map((issue, i) => (
+						<li key={i} className="pl-0.5">
+							{issue}
+						</li>
+					))}
+				</ol>
+			)}
+		</div>
+	);
+}
+
+function Reply({
+	response,
+	action,
+	showQuality = false,
+}: {
+	response: RequirementsIntakeResponse;
+	action?: React.ReactNode;
+	/** Only the latest generation shows its quality, so older results never look current. */
+	showQuality?: boolean;
+}) {
 	if (response.status === "documents_generated") {
+		const brdQuality = showQuality ? documentQuality(response, "BRD") : null;
+		const srcQuality = showQuality ? documentQuality(response, "SRC") : null;
 		return (
 			<Bubble isMe={false}>
 				<div className="flex flex-col gap-2">
@@ -105,6 +154,8 @@ function Reply({ response }: { response: RequirementsIntakeResponse }) {
 						Requirements complete. BRD and SRS generated.
 					</p>
 					{response.summaryOfUnderstanding && <Summary text={response.summaryOfUnderstanding} />}
+					{brdQuality && <QualityResult label={DOCS.brd.short} quality={brdQuality} />}
+					{srcQuality && <QualityResult label={DOCS.srs.short} quality={srcQuality} />}
 				</div>
 			</Bubble>
 		);
@@ -128,6 +179,7 @@ function Reply({ response }: { response: RequirementsIntakeResponse }) {
 					</div>
 				)}
 				{response.nextAction && <p className="text-xs leading-5 text-muted-foreground">{response.nextAction}</p>}
+				{action}
 			</div>
 		</Bubble>
 	);
@@ -221,6 +273,9 @@ export function BrdSrdPanel({ projectId, savedMessages, links, ready, onOpenDocu
 
 	const { mutateAsync: sendIntake, isPending, error, reset } =
 		requirementsServices.useRequirementsIntake();
+	// The action of the request in flight (or of the last failed one, for "Try again").
+	const [activeMode, setActiveMode] = useState<IntakeMode>("submit");
+	const [confirmRegenerate, setConfirmRegenerate] = useState(false);
 
 	// Restore requirement messages saved earlier. The server keeps only the
 	// user's messages, not RAISE's clarifying questions.
@@ -273,6 +328,15 @@ export function BrdSrdPanel({ projectId, savedMessages, links, ready, onOpenDocu
 		);
 	const busy = isPending || recovering;
 	const canSend = ready && !busy;
+	// The latest requirements message of this conversation: what "Generate now"
+	// and "Regenerate" send when nothing new is typed.
+	const lastRequirement =
+		[...thread].reverse().find((item): item is Extract<ThreadItem, { kind: "user" }> => item.kind === "user")?.text ?? "";
+	const lastItem = thread[thread.length - 1];
+	const lastGeneratedIndex = thread.reduce(
+		(found, item, i) => (item.kind === "reply" && item.response.status === "documents_generated" ? i : found),
+		-1,
+	);
 
 	/** Clears the composer after a message the backend has accepted. */
 	const clearSentText = (message: string) => {
@@ -291,7 +355,7 @@ export function BrdSrdPanel({ projectId, savedMessages, links, ready, onOpenDocu
 	 * the backend once whether it did; nothing is polled. Without this check,
 	 * "Try again" could send (and pay for) the same message twice.
 	 */
-	const recover = async (message: string, savedCountBefore: number) => {
+	const recover = async (message: string, savedCountBefore: number, addedBubble: boolean) => {
 		setRecovering(true);
 		try {
 			const result = await checkInterruptedIntake({
@@ -304,16 +368,15 @@ export function BrdSrdPanel({ projectId, savedMessages, links, ready, onOpenDocu
 
 			if (!result.messageSaved) {
 				// Nothing reached the backend: show the error and keep the text to resend.
-				setThread((current) => current.slice(0, -1));
+				if (addedBubble) setThread((current) => current.slice(0, -1));
 				return;
 			}
 
 			reset();
-			clearSentText(message);
+			if (addedBubble) clearSentText(message);
 			void queryClient.invalidateQueries({ queryKey: ["chat-history", String(projectId)] });
 			setThread((current) => [
-				...current.slice(0, -1),
-				{ kind: "user", text: message, saved: true },
+				...(addedBubble ? [...current.slice(0, -1), { kind: "user", text: message, saved: true } as ThreadItem] : current),
 				result.documentsReady
 					? {
 							kind: "notice",
@@ -355,6 +418,7 @@ export function BrdSrdPanel({ projectId, savedMessages, links, ready, onOpenDocu
 			if (!mountedRef.current) return;
 			void queryClient.invalidateQueries({ queryKey: ["chat-history", String(projectId)] });
 			if (found) {
+				reset();
 				void queryClient.invalidateQueries({ queryKey: ["document", String(projectId)] });
 				setThread((current) => [
 					...current.map((item) => (item.kind === "notice" ? { ...item, canCheck: false } : item)),
@@ -377,31 +441,44 @@ export function BrdSrdPanel({ projectId, savedMessages, links, ready, onOpenDocu
 		}
 	};
 
-	const handleSend = async (e?: FormEvent) => {
-		e?.preventDefault();
-		const message = text.trim();
+	/**
+	 * Sends one intake request. `mode` is the user's explicit action: a normal
+	 * message ("submit"), "Generate now" ("force") or "Regenerate". Without newly
+	 * typed text, "force" and "regenerate" send the latest requirements message.
+	 */
+	const send = async (mode: IntakeMode = "submit") => {
+		const typed = text.trim();
+		const message = typed || (mode === "submit" ? "" : lastRequirement.trim());
 		if (!message || sendingRef.current || !ready || recovering) return;
 
 		sendingRef.current = true;
 		reset();
+		setActiveMode(mode);
 		// How often this exact message is already saved, to recognise it later.
 		const savedCountBefore = savedMessages.filter((saved) => saved.trim() === message).length;
-		setThread((current) => [...current, { kind: "user", text: message }]);
+		// Only newly typed text becomes a new message bubble.
+		const addedBubble = !!typed;
+		if (addedBubble) setThread((current) => [...current, { kind: "user", text: message }]);
 		try {
-			const response = await sendIntake({ projectId, message });
-			clearSentText(message);
+			const response = await sendIntake({ projectId, message, mode });
+			if (addedBubble) clearSentText(message);
 			// When the documents were generated, the intake mutation fetches their links once.
 			setThread((current) => [...current, { kind: "reply", response }]);
 		} catch (sendError) {
 			if (isInterruptedRequest(sendError)) {
-				await recover(message, savedCountBefore);
-			} else {
+				await recover(message, savedCountBefore, addedBubble);
+			} else if (addedBubble) {
 				// Keep what the user typed; the message bubble is removed so they can resend.
 				setThread((current) => current.slice(0, -1));
 			}
 		} finally {
 			sendingRef.current = false;
 		}
+	};
+
+	const handleSend = (e?: FormEvent) => {
+		e?.preventDefault();
+		void send("submit");
 	};
 
 	const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -495,7 +572,26 @@ export function BrdSrdPanel({ projectId, savedMessages, links, ready, onOpenDocu
 									}
 								/>
 							) : (
-								<Reply key={index} response={item.response} />
+								<Reply
+									key={index}
+									response={item.response}
+									showQuality={index === lastGeneratedIndex}
+									action={
+										item === lastItem && item.response.status === "need_more_info" ? (
+											<div>
+												<Button
+													size="sm"
+													variant="outline"
+													onClick={() => void send("force")}
+													disabled={!canSend || !lastRequirement}
+													title="Generate the BRD and SRS now from the requirements given so far, without answering these questions"
+												>
+													Generate documents now
+												</Button>
+											</div>
+										) : undefined
+									}
+								/>
 							),
 						)}
 						{recovering && (
@@ -513,7 +609,11 @@ export function BrdSrdPanel({ projectId, savedMessages, links, ready, onOpenDocu
 								className="mx-auto flex items-center gap-2 rounded-full border border-raise-border/70 bg-card px-3 py-1.5 text-xs text-muted-foreground shadow-sm"
 							>
 								<Loader2 className="size-3.5 shrink-0 animate-spin text-raise-gold" />
-								Analysing your requirements. Generating documents can take up to a minute.
+								{activeMode === "regenerate"
+									? "Regenerating the BRD and SRS. This can take a few minutes."
+									: activeMode === "force"
+										? "Generating the BRD and SRS. This can take a few minutes."
+										: "Analysing your requirements. Generating documents can take up to a minute."}
 							</p>
 						)}
 					</div>
@@ -528,12 +628,25 @@ export function BrdSrdPanel({ projectId, savedMessages, links, ready, onOpenDocu
 					)}
 					{error && !recovering && (
 						<InlineError
-							title="Your requirements weren't sent"
+							title={isGenerationInProgress(error) ? "RAISE is still generating the documents" : "Your requirements weren't sent"}
 							error={error}
 							action={
-								<Button size="sm" variant="outline" onClick={() => handleSend()} disabled={!canSend || !text.trim()}>
-									Try again
-								</Button>
+								isGenerationInProgress(error) ? (
+									// Resending is refused until the running generation finishes.
+									<Button size="sm" variant="outline" onClick={checkAgain} disabled={checking} aria-busy={checking}>
+										{checking && <Loader2 className="size-4 animate-spin" />}
+										{checking ? "Checking..." : "Check again"}
+									</Button>
+								) : (
+									<Button
+										size="sm"
+										variant="outline"
+										onClick={() => void send(activeMode)}
+										disabled={!canSend || (activeMode === "submit" ? !text.trim() : !(text.trim() || lastRequirement))}
+									>
+										Try again
+									</Button>
+								)
 							}
 						/>
 					)}
@@ -589,6 +702,7 @@ export function BrdSrdPanel({ projectId, savedMessages, links, ready, onOpenDocu
 
 			{/* B. Generated documents */}
 			<section aria-labelledby="documents-heading" className="flex flex-col gap-4">
+				<div className="flex flex-wrap items-start justify-between gap-3">
 				<div className="flex flex-col gap-0.5">
 					<h3 id="documents-heading" className="font-display font-semibold text-primary">
 						Generated documents
@@ -598,6 +712,44 @@ export function BrdSrdPanel({ projectId, savedMessages, links, ready, onOpenDocu
 						save it.
 					</p>
 				</div>
+					{hasLinks && (
+						<Button
+							variant="outline"
+							size="sm"
+							onClick={() => setConfirmRegenerate(true)}
+							disabled={!canSend || !(text.trim() || lastRequirement)}
+							aria-busy={busy && activeMode === "regenerate"}
+						>
+							{busy && activeMode === "regenerate" ? <Loader2 className="size-4 animate-spin" /> : <RefreshCw className="size-4" />}
+							{busy && activeMode === "regenerate" ? "Regenerating..." : "Regenerate"}
+						</Button>
+					)}
+				</div>
+
+				<Dialog open={confirmRegenerate} onOpenChange={setConfirmRegenerate}>
+					<DialogContent className="sm:max-w-[440px]">
+						<DialogHeader>
+							<DialogTitle className="font-display text-lg font-semibold">Regenerate the BRD and SRS?</DialogTitle>
+							<DialogDescription>
+								RAISE rebuilds both documents from the requirements in this conversation
+								{text.trim() ? ", including the message you have typed" : ""}. Changes saved in the editor, and
+								unsaved editor changes, are replaced.
+							</DialogDescription>
+						</DialogHeader>
+						<DialogFooter className="flex gap-2 items-stretch">
+							<DialogClose asChild>
+								<Button type="button" variant="outline" className="w-full">
+									Cancel
+								</Button>
+							</DialogClose>
+							<DialogClose asChild>
+								<Button type="button" className="w-full" onClick={() => void send("regenerate")}>
+									Regenerate
+								</Button>
+							</DialogClose>
+						</DialogFooter>
+					</DialogContent>
+				</Dialog>
 
 				{(links.isPending || links.isFetching) && !hasLinks ? (
 					<p role="status" className="flex items-center gap-2 rounded-xl border border-dashed bg-raise-surface/30 p-5 text-sm text-muted-foreground">

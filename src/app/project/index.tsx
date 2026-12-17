@@ -269,6 +269,8 @@ const Project = () => {
 								<TabsContent value="requirements" forceMount className="mt-0 data-[state=inactive]:hidden">
 									{id && (
 										<BrdSrdPanel
+											// A new conversation per project: nothing carries over when switching projects.
+											key={id}
 											projectId={id}
 											savedMessages={savedIntakeMessages}
 											links={brdSrdLinks}
